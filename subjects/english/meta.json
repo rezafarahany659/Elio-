@@ -1,0 +1,12 @@
+{
+  "subject_id": "english",
+  "label": "دستیار زبان انگلیسی",
+  "icon": "🔤",
+  "books_count": 3,
+  "tracks": ["experimental", "math_physics", "humanities"],
+  "grades": ["10", "11", "12"],
+  "book_codes": {"E01": "110230", "E02": "111230", "E03": "112230"},
+  "source": "فهرست درس‌ها از اطلاعات رسمی کتاب‌های Vision 1/2/3 — مشترک هر سه رشتهٔ نظری.",
+  "answer_format_hint": "پاسخت را به انگلیسی یا فارسی بنویس — هرطور که ازت خواسته شد.",
+  "notes": "هر درس شامل Conversation، Reading، Grammar، Vocabulary و Writing است. تمرکز تشخیصی روی سه حوزهٔ واژگان، گرامر و درک مطلب."
+}

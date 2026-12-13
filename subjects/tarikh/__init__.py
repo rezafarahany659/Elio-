@@ -1,0 +1,1 @@
+"""تاریخ — shared (science/maths) + Humanities, grades 10-12 (4 textbooks)."""

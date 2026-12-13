@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-mode="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7fb">
+<title>ELIO</title>
+<link rel="stylesheet" href="/static/style.css?v=3.4.0">
+<script>window.MathJax={tex:{inlineMath:[["\\(","\\)"],["$","$"]],displayMath:[["\\[","\\]"],["$$","$$"]]},options:{skipHtmlTags:["script","noscript","style","textarea","pre","code"]}};</script>
+<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">SD</div><div><strong>ELIO</strong><small>فضای مطالعه</small></div></div>
+    <div class="side-label">بخش‌ها</div>
+    <button class="nav active" data-page="home"><span>⌂</span> خانه</button>
+    <button class="nav" data-page="tasks"><span>☑</span> وظایف</button>
+    <button class="nav" data-page="schedule"><span>▦</span> برنامه</button>
+    <div class="side-label">دستیارهای تشخیصی</div>
+    <div id="subjectNav">
+      <button class="nav" data-page="math"><span>∑</span> دستیار ریاضی</button>
+      <button class="nav" data-page="adabiat"><span>✒</span> دستیار ادبیات علوم انسانی</button>
+    </div>
+    <button class="nav hidden" data-page="admin" id="adminNav"><span>♙</span> پنل مدیریت</button>
+    <div class="side-spacer"></div>
+    <button class="nav" data-page="settings"><span>⚙</span> تنظیمات</button>
+    <div class="sidebar-foot">نسخهٔ سبک آزمایشی · اجرای محلی</div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div><div class="eyebrow">فضای شخصی مطالعه</div><h1 id="pageTitle">خانه</h1></div>
+      <div class="top-actions"><button class="theme-toggle" id="themeToggle" type="button" title="تغییر پوسته" aria-label="تغییر پوسته">☀</button><span class="user-chip" id="userChip"></span><button class="btn light logout-btn" id="logoutBtn" type="button">خروج</button><span class="top-status" id="topStatus">در حال اتصال…</span></div>
+    </header>
+
+    <section class="page active" id="page-home">
+      <div class="home-welcome"><div><div class="eyebrow">به فضای مطالعه‌ات خوش آمدی</div><h2>از کجا ادامه می‌دهیم؟</h2><p>کارهایت را مرتب کن، برنامه‌ات را ببین یا سراغ عیب‌یابی درسی برو.</p></div><div class="home-date" id="homeDate"></div></div>
+      <div class="home-grid">
+        <button class="home-card" data-home-page="tasks"><span class="home-icon">☑</span><strong>وظایف</strong><small>کارهای روزانه و اولویت‌ها</small><span class="home-metric"><b id="homeOpenTasks">۰</b><small>وظیفهٔ باز</small></span></button>
+        <button class="home-card" data-home-page="schedule"><span class="home-icon">▦</span><strong>برنامه</strong><small>کلاس‌ها و برنامهٔ هفتگی</small><span class="home-metric"><b id="homeScheduleCount">۰</b><small>فعالیت ثبت‌شده</small></span></button>
+        <button class="home-card" data-home-page="math"><span class="home-icon">∑</span><strong>دستیار ریاضی</strong><small>عیب‌یابی ریشه‌ای کتاب‌های ریاضی دورهٔ متوسطهٔ دوم</small><span class="home-metric"><b>۷</b><small>پاسخ در هر آزمون</small></span></button>
+        <button class="home-card" data-home-page="adabiat"><span class="home-icon">✒</span><strong>دستیار ادبیات</strong><small>عیب‌یابی ریشه‌ای کتاب‌های علوم و فنون ادبی رشتهٔ علوم انسانی</small><span class="home-metric"><b>۷</b><small>پاسخ در هر آزمون</small></span></button>
+      </div>
+      <div class="panel home-note"><div class="panel-head"><div><h3>یادآوری</h3><p>هر دستیار یک درس را پوشش می‌دهد و در هر آزمون می‌توانی تا سه کتاب را با هم انتخاب کنی.</p></div></div><p class="muted">برای استفاده از عیب‌یابی، مدیر باید کلید یکی از سرویس‌های هوش مصنوعی را در تنظیمات ثبت کند. پایه و رشتهٔ هر دانش‌آموز نیز در پنل مدیریت تعیین می‌شود.</p></div>
+    </section>
+
+    <section class="page" id="page-tasks">
+      <div class="intro"><div><h2>کارهایی که باید انجام شوند</h2><p>وظایف را ثبت کن، زمان‌بندی کن و پیشرفتشان را دنبال کن.</p></div><div class="stat-card"><span>وظایف باز</span><strong id="openCount">۰</strong></div></div>
+      <div class="panel">
+        <div class="panel-head"><div><h3 id="taskFormTitle">افزودن وظیفه</h3><p>عنوان، تاریخ و اولویت را مشخص کن.</p></div></div>
+        <form id="taskForm" class="form-grid">
+          <input type="hidden" id="taskId">
+          <div class="grow"><label for="taskTitle">عنوان وظیفه</label><input id="taskTitle" required maxlength="240" placeholder="مثلاً حل تمرین‌های تابع"></div>
+          <div class="task-date-field"><label>موعد انجام</label><div class="task-date-picker"><input type="hidden" id="taskDate"><button class="date-picker-button" type="button" id="taskDateButton" aria-expanded="false">بدون موعد <span>⌄</span></button><div class="date-menu hidden" id="taskDateMenu"></div></div></div>
+          <div><label for="taskPriority">اولویت</label><select id="taskPriority"><option value="normal">معمولی</option><option value="high">زیاد</option><option value="low">کم</option></select></div>
+          <button class="btn primary" type="submit" id="taskSave">افزودن وظیفه</button><button class="btn light hidden" type="button" id="taskCancel">لغو ویرایش</button>
+        </form>
+      </div>
+      <div class="panel"><div class="panel-head split"><div><h3>فهرست وظایف</h3><p>اطلاعات پس از بستن برنامه هم باقی می‌مانند.</p></div><div class="filter-tabs"><button class="filter active" data-filter="all">همه</button><button class="filter" data-filter="open">باز</button><button class="filter" data-filter="done">انجام‌شده</button></div></div><div id="taskList" class="task-list"><div class="empty">هنوز وظیفه‌ای ثبت نشده است.</div></div></div>
+    </section>
+
+    <section class="page" id="page-schedule">
+      <div class="intro"><div><h2>برنامهٔ هفتگی</h2><p>کلاس‌ها و زمان‌های مطالعه را برای روزهای هفته وارد کن.</p><div class="muted" id="scheduleWeekLabel"></div></div><div class="stat-card"><span>فعالیت‌های ثبت‌شده</span><strong id="scheduleCount">۰</strong></div></div>
+      <div class="panel">
+        <div class="panel-head"><div><h3 id="scheduleFormTitle">افزودن فعالیت به برنامه</h3><p>می‌توانی بعداً هر مورد را ویرایش یا حذف کنی.</p></div></div>
+        <form id="scheduleForm" class="form-grid schedule-form">
+          <input type="hidden" id="scheduleId">
+          <div><label for="scheduleDay">روز</label><select id="scheduleDay"><option value="sat">شنبه</option><option value="sun">یکشنبه</option><option value="mon">دوشنبه</option><option value="tue">سه‌شنبه</option><option value="wed">چهارشنبه</option><option value="thu">پنجشنبه</option><option value="fri">جمعه</option></select></div>
+          <div class="grow"><label for="scheduleTitle">عنوان</label><input id="scheduleTitle" required maxlength="200" placeholder="مثلاً کلاس ریاضی"></div>
+          <div><label for="scheduleStart">از ساعت</label><input type="time" id="scheduleStart"></div>
+          <div><label for="scheduleEnd">تا ساعت</label><input type="time" id="scheduleEnd"></div>
+          <div><label for="scheduleLocation">مکان (اختیاری)</label><input id="scheduleLocation" placeholder="کلاس / خانه"></div>
+          <button class="btn primary" type="submit" id="scheduleSave">ثبت در برنامه</button><button class="btn light hidden" type="button" id="scheduleCancel">لغو ویرایش</button>
+        </form>
+      </div>
+      <div class="week-grid" id="scheduleGrid"></div>
+    </section>
+
+    <section class="page" id="page-diagnostic">
+      <div class="intro"><div><h2 id="diagPageTitle">موتور عیب‌یاب</h2><p id="diagPageSubtitle">تشخیص ریشه‌ای دشواری‌ها بر اساس کتاب‌های انتخاب‌شده و شواهد پاسخ‌ها.</p></div><div class="math-badge"><span id="diagPageIcon">∑</span> <span id="studentPathBadge">مسیر آموزشی</span></div></div>
+      <div class="panel math-scope"><strong id="studentPathHeading">مسیر آموزشی ثبت‌شده توسط مدیر</strong><span id="studentPathText">در حال دریافت اطلاعات حساب…</span><small id="studentPathHint">فقط کتاب‌های مجاز همین پایه و رشته نمایش داده می‌شوند.</small></div>
+      <div class="panel" id="diagnosticPanel">
+        <div id="diagError" class="status-box error hidden" role="alert" aria-live="assertive"></div>
+        <div id="diagSetup" class="diag-setup"><div class="panel-head"><div><h3>شروع آزمون تشخیصی</h3><p>یک مسئلهٔ چندمهارتی آغاز می‌شود و سؤال‌های بعدی براساس پاسخ‌ها انتخاب می‌شوند.</p></div></div>
+          <div class="course-picker">
+            <div class="course-picker-head"><label>کتاب‌های مورد بررسی</label><span class="muted tiny" id="coursePickCount">۰ کتاب انتخاب شده</span></div>
+            <div id="courseSelect" class="course-list" role="group" aria-label="کتاب‌های مورد بررسی"><p class="muted tiny">در حال دریافت فهرست کتاب‌ها…</p></div>
+            <small id="courseSelectHint" class="muted">ابتدا کتاب موردنظر را انتخاب کن.</small>
+          </div>
+          <label for="excludedTopics">مباحثی که هنوز نخوانده‌ای (اختیاری)</label><input id="excludedTopics" maxlength="500" placeholder="مثلاً آمار یا احتمال را هنوز نخوانده‌ام"><div class="actions"><button class="btn primary" id="diagStart" type="button" disabled>شروع آزمون</button><span class="muted tiny">حداکثر ۷ پاسخ · بدون اعلام درست یا غلط بودن پاسخ تا پایان</span></div><div class="muted tiny" id="diagResumeHint"></div></div>
+        <div id="diagActive" class="hidden">
+          <div class="diag-top"><span class="eyebrow">آزمون تشخیصی</span><span class="counter" id="diagCounter">۰ از ۷ پاسخ</span></div><div class="progress"><span id="diagProgress"></span></div><div id="diagQuestion" class="diag-question"></div><div id="diagGuide" class="muted"></div><div id="diagNeutral" class="neutral"></div>
+          <form id="diagAnswerForm"><label for="diagAnswer">پاسخ و مراحل کار</label><textarea id="diagAnswer" rows="5" placeholder="مراحل فکرت را بنویس؛ حتی اگر به جواب نهایی نرسیدی…"></textarea><div class="actions"><button class="btn primary" id="diagSubmit" type="submit">ثبت پاسخ و ادامه</button><button class="btn light" id="diagStop" type="button">پایان و دریافت گزارش</button></div></form>
+        </div>
+        <div id="diagReport" class="hidden"><div class="panel-head"><div><h3>گزارش آزمون</h3><p>یافته‌ها بر اساس پاسخ‌ها و شواهد ثبت‌شده‌اند.</p></div></div><div id="diagReportBody"></div><div id="diagImprovement" class="improvement-block"></div><div class="actions"><button class="btn primary" id="diagNew" type="button">آزمون جدید</button><button class="btn light" id="diagCopy" type="button">کپی گزارش</button></div></div>
+      </div>
+    </section>
+
+
+    <section class="page" id="page-admin">
+      <div class="intro"><div><h2>پنل مدیریت</h2><p>مدیریت حساب‌های آزمایشی و دسترسی کاربران.</p></div><div class="stat-card"><span>تعداد کاربران</span><strong id="adminUserCount">۰</strong></div></div>
+      <div class="panel"><div class="panel-head"><div><h3>ایجاد حساب کاربری</h3><p>برای هر دانش‌آموز یک ایمیل آزمایشی و گذرواژه تعیین کن.</p></div></div>
+        <form id="adminCreateForm" class="form-grid"><div class="grow"><label for="newUserName">نام نمایشی</label><input id="newUserName" required maxlength="80" placeholder="مثلاً دانش‌آموز چهارم"></div><div class="grow"><label for="newUserEmail">ایمیل</label><input id="newUserEmail" type="email" required placeholder="student4@sddesk.local"></div><div><label for="newUserPassword">گذرواژه</label><input id="newUserPassword" type="text" required minlength="8" value="Danesh@1405"></div><div><label for="newUserGrade">پایه</label><select id="newUserGrade" required><option value="10">دهم</option><option value="11">یازدهم</option><option value="12">دوازدهم</option></select></div><div><label for="newUserTrack">رشته</label><select id="newUserTrack" required><option value="humanities">علوم انسانی</option><option value="experimental">علوم تجربی</option><option value="math_physics">ریاضی‌فیزیک</option></select></div><button class="btn primary" type="submit">ساخت کاربر</button></form><div class="muted tiny" id="adminCreateStatus"></div>
+      </div>
+      <div class="panel"><div class="panel-head"><div><h3>کاربران ثبت‌شده</h3><p>پایه و رشتهٔ هر دانش‌آموز را اینجا تعیین یا اصلاح کن؛ دسترسی حساب نیز قابل مدیریت است.</p></div><button class="btn light" id="refreshUsers" type="button">به‌روزرسانی</button></div><div id="adminUsersList" class="admin-users"><div class="empty">در حال دریافت کاربران…</div></div></div>
+    </section>
+    <section class="page" id="page-settings">
+      <div class="intro"><div><h2>تنظیمات</h2><p>اتصال هوش مصنوعی و شیوهٔ نمایش برنامه را تنظیم کن.</p></div></div>
+      <div class="panel settings-panel" id="providerSettingsPanel"><div class="provider-row"><div class="provider-icon">✳</div><div><strong>تنظیمات سراسری هوش مصنوعی</strong><p>این کلیدها و سرویس برای تمام دانش‌آموزها مشترک است. فقط مدیر می‌تواند آن‌ها را تغییر دهد؛ کلیدها به مرورگر برگردانده نمی‌شوند.</p></div><span id="keyState" class="state-pill">بررسی نشده</span></div>
+        <form id="settingsForm">
+          <label for="primaryProvider">سرویس اصلی</label><select id="primaryProvider"><option value="openrouter">OpenRouter</option><option value="deepseek">DeepSeek</option></select>
+          <p class="muted tiny">اگر کلید سرویس اصلی خالی باشد، برنامه خودکار از کلید سرویس دیگر استفاده می‌کند. اگر هر دو کلید موجود باشند، همین انتخاب تعیین‌کننده است.</p>
+          <div class="settings-grid mt">
+            <div><label for="openrouterApiKey">کلید API اوپن‌روتر</label><input id="openrouterApiKey" type="password" autocomplete="new-password" placeholder="برای ثبت یا جایگزینی، کلید را وارد کن"><p class="muted tiny" id="openrouterKeyState">وضعیت: بررسی نشده</p><label class="check-label"><input id="clearOpenRouterKey" type="checkbox"> حذف کلید ذخیره‌شدهٔ اوپن‌روتر</label></div>
+            <div><label for="deepseekApiKey">کلید API دیپ‌سیک</label><input id="deepseekApiKey" type="password" autocomplete="new-password" placeholder="برای ثبت یا جایگزینی، کلید را وارد کن"><p class="muted tiny" id="deepseekKeyState">وضعیت: بررسی نشده</p><label class="check-label"><input id="clearDeepSeekKey" type="checkbox"> حذف کلید ذخیره‌شدهٔ دیپ‌سیک</label></div>
+          </div>
+          <div class="settings-grid mt">
+            <div><label for="openrouterModel">مدل اوپن‌روتر (اختیاری)</label><input id="openrouterModel" spellcheck="false" placeholder="خالی = openrouter/free"></div>
+            <div><label for="deepseekModel">مدل دیپ‌سیک (اختیاری)</label><input id="deepseekModel" spellcheck="false" placeholder="خالی = deepseek-flash"></div>
+          </div>
+          <p class="muted tiny">خالی‌گذاشتن فیلد کلید به معنی حفظ کلید قبلی است؛ برای پاک‌کردن آن، گزینهٔ حذف همان سرویس را علامت بزن. مدل پیشنهادی برای این آزمون: DeepSeek API = <code>deepseek-flash</code> و OpenRouter = <code>deepseek/deepseek-v4.1-flash</code>. مدل Pro دیپ‌سیک ورودی تصویر ندارد؛ برای حفظ امکان ارسال عکس چک‌نویس از Flash استفاده کن.</p>
+          <div class="actions"><button class="btn primary" type="submit">ذخیرهٔ تنظیمات سراسری</button><button class="btn light" type="button" id="testConnection">بررسی اتصال سرویس فعال</button></div>
+        </form><div id="settingsStatus" class="status-box hidden" role="status"></div></div>
+      <div class="panel"><div class="panel-head"><div><h3>نمایش برنامه</h3><p>این تنظیمات در همین مرورگر ذخیره می‌شوند.</p></div></div><div class="settings-grid"><div><label for="themeMode">حالت نمایش</label><select id="themeMode"><option value="light">روشن</option><option value="dark">تاریک</option></select></div><div><label for="calendarSystem">تقویم پیش‌فرض</label><select id="calendarSystem"><option value="gregorian">میلادی</option><option value="persian">شمسی</option><option value="hijri">قمری</option></select></div></div><p class="muted tiny">تقویم انتخابی در نمایش تاریخ امروز، موعد وظایف و برچسب روزهای برنامه استفاده می‌شود. تاریخ‌های ذخیره‌شده بدون تغییر باقی می‌مانند.</p></div>
+      <div class="panel"><h3>دربارهٔ اطلاعات</h3><p class="muted">وظایف، برنامهٔ هفتگی و نشست‌های آزمون در پایگاه دادهٔ محلی ذخیره می‌شوند. کلیدهای سرویس هوش مصنوعی در فایل <code>.env</code> (یا متغیرهای محیطی سرور) می‌مانند و بین همهٔ کاربران مشترک است. متنی که برای تحلیل می‌فرستی به سرویس فعال ارسال می‌شود. برای اجرای روی سرور عمومی، راهنمای <code>DEPLOY.md</code> را ببین: رمزها از متغیر محیطی خوانده می‌شوند و کوکی نشست باید روی HTTPS با گزینهٔ <code>SDDESK_SECURE_COOKIES=1</code> فعال شود.</p></div>
+    </section>
+    <footer>ELIO · وظایف، برنامه و دستیارهای تشخیصی درسی</footer>
+  </main>
+</div>
+
+<div class="login-screen" id="loginScreen">
+  <form class="login-card" id="loginForm"><div class="brand-mark">SD</div><h2>به ELIO خوش آمدی</h2><p class="login-intro">اینجا مشکل اصلی یادگیری‌ات را پیدا می‌کنی؛ با آزمون‌های کوتاه تشخیصی می‌فهمی دقیقاً از کجا شروع کنی تا قدم‌به‌قدم بهتر شوی.</p><div class="login-demo"><span>حساب آزمایشی دانش‌آموز</span><code dir="ltr">student1@sddesk.local&nbsp;/&nbsp;Danesh@1405</code></div><label for="loginEmail">ایمیل</label><input id="loginEmail" type="email" autocomplete="username" required placeholder="name@example.com"><label for="loginPassword">گذرواژه</label><input id="loginPassword" type="password" autocomplete="current-password" required placeholder="گذرواژهٔ حساب"><button class="btn primary" type="submit" id="loginSubmit">ورود</button><button class="btn light" type="button" id="registerBtn">ثبت‌نام</button><div class="status-box hidden" id="loginError"></div><a class="login-back" href="/">← بازگشت به صفحهٔ معرفی</a></form>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js?v=3.4.0"></script>
+</body></html>

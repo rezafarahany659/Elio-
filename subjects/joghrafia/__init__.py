@@ -1,0 +1,1 @@
+"""جغرافیا — shared (grade 10, all tracks) + Humanities, grades 11-12 (3 textbooks)."""

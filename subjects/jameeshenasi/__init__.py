@@ -1,0 +1,1 @@
+"""جامعه‌شناسی — humanities only, grades 10-12 (3 textbooks)."""

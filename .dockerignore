@@ -1,0 +1,14 @@
+# Never bake secrets or local state into the image.
+.env
+.env.*
+!.env.example
+data/
+logs/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+tests/
+work/
+*.sqlite3
+DEPLOY.md

@@ -1,0 +1,11 @@
+{
+  "subject_id": "math",
+  "label": "دستیار ریاضی",
+  "icon": "∑",
+  "books_count": 13,
+  "tracks": ["experimental", "math_physics", "humanities"],
+  "grades": ["10", "11", "12"],
+  "source": "SDDesk Lite 2.0.0 math_engine.py (moved unchanged)",
+  "answer_format_hint": "مراحل فکرت را بنویس؛ اگر لازم است شکل یا محاسبه را توضیح بده.",
+  "notes": "رجیستری فقط عنوان فصل و درس دارد؛ هیچ متن کتابی ذخیره نمی‌شود."
+}
