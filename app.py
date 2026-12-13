@@ -913,6 +913,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(200, (ROOT / "templates" / "landing.html").read_bytes(), "text/html; charset=utf-8")
             if path in {"/app", "/app/"}:
                 return self.send_data(200, (ROOT / "templates" / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if path in {"/register", "/register/"}:
+                return self.send_data(200, (ROOT / "templates" / "register.html").read_bytes(), "text/html; charset=utf-8")
             if path.startswith("/static/"):
                 name = path.removeprefix("/static/")
                 if name not in {"style.css", "app.js", "landing.css"}:
@@ -1069,6 +1071,27 @@ class Handler(BaseHTTPRequestHandler):
                 if morsel:
                     with db_conn() as con: con.execute("DELETE FROM sessions WHERE token_hash=?", (token_digest(morsel.value),))
                 return self.send_json(200, {"ok": True}, {"Set-Cookie": f"sddesk_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure_cookie_suffix()}"})
+            if path == "/api/auth/register":
+                email = str(data.get("email") or "").strip().lower()
+                password = str(data.get("password") or "")
+                display_name = str(data.get("display_name") or "").strip()[:80] or email.split("@", 1)[0][:80]
+                if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", email):
+                    return self.send_error_json(400, "نشانی ایمیل معتبر نیست.")
+                if len(password) < 8:
+                    return self.send_error_json(400, "گذرواژه باید حداقل ۸ نویسه داشته باشد.")
+                ident = str(uuid.uuid4())
+                try:
+                    with db_conn() as con:
+                        con.execute("INSERT INTO users(id,email,display_name,password_hash,role,active,grade,track,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                                    (ident, email, display_name, password_hash(password), "student", 1, "", "", utcnow()))
+                except sqlite3.IntegrityError:
+                    return self.send_error_json(409, "این ایمیل قبلاً ثبت شده است.")
+                token = secrets.token_urlsafe(36)
+                expires = (datetime.now(timezone.utc) + __import__('datetime').timedelta(days=7)).isoformat(timespec="seconds")
+                with db_conn() as con:
+                    con.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)", (token_digest(token), ident, expires, utcnow()))
+                user = {"id": ident, "email": email, "display_name": display_name, "role": "student", "grade": "", "track": ""}
+                return self.send_json(201, {"ok": True, "user": user}, {"Set-Cookie": f"sddesk_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800{secure_cookie_suffix()}"})
             if path == "/api/admin/users":
                 if not self.require_admin(): return
                 email = str(data.get("email") or "").strip().lower()

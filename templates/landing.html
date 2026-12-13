@@ -26,7 +26,7 @@
     </nav>
     <div class="lp-header-actions">
       <button id="lpTheme" class="lp-icon-btn" type="button" aria-label="تغییر پوسته">☀</button>
-      <button class="lp-btn lp-btn-ghost" type="button" id="lpRegister">ثبت‌نام</button>
+      <a class="lp-btn lp-btn-ghost" href="/register" id="lpRegister">ثبت‌نام</a>
       <a class="lp-btn lp-btn-gold" href="/app">شروع آزمون</a>
     </div>
   </div>
@@ -222,23 +222,8 @@
   try{saved=localStorage.getItem('sddesk.mode')||'light'}catch(e){}
   apply(saved);
   if(btn)btn.addEventListener('click',function(){apply(root.getAttribute('data-mode')==='dark'?'light':'dark');});
-  var reg=document.getElementById('lpRegister');
-  if(reg){
-    reg.addEventListener('click',function(){
-      // No self-registration endpoint exists by design: accounts are created
-      // by the admin. Explain that instead of a button that does nothing.
-      var note=document.getElementById('lpRegisterNote');
-      if(!note){
-        note=document.createElement('div');
-        note.id='lpRegisterNote';
-        note.style.cssText='position:fixed;inset-inline-start:16px;inset-inline-end:16px;bottom:16px;max-width:520px;margin:0 auto;background:#1e2b44;color:#fff;border-radius:14px;padding:16px 18px;font-size:13px;line-height:1.9;box-shadow:0 18px 50px rgba(0,0,0,.35);z-index:999;text-align:center';
-        note.textContent='ثبت‌نام مستقیم در برنامه وجود ندارد؛ حساب کاربری را مدیر سیستم می‌سازد. برای ورود از دکمهٔ «ورود به برنامه» استفاده کنید.';
-        document.body.appendChild(note);
-        setTimeout(function(){note.remove();},7000);
-      }
-    });
-  }
 })();
+
 </script>
 </body>
 </html>

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f7fb">
+<title>ثبت‌نام در ELIO</title>
+<script>try{document.documentElement.setAttribute('data-mode',localStorage.getItem('sddesk.mode')==='dark'?'dark':'light')}catch(e){}</script>
+<link rel="stylesheet" href="/static/style.css?v=3.4.0">
+</head>
+<body>
+<div class="login-screen" id="registerScreen">
+  <form class="login-card" id="registerForm">
+    <div class="brand-mark">SD</div>
+    <h2>ایجاد حساب کاربری</h2>
+    <p class="login-intro">ایمیل و گذرواژه‌ات را تعیین کن تا در ELIO ثبت‌نام کنی. پس از ثبت‌نام بلافاصله وارد برنامه می‌شوی.</p>
+
+    <label for="regEmail">ایمیل</label>
+    <input id="regEmail" type="email" autocomplete="email" required placeholder="name@example.com">
+
+    <label for="regPassword">گذرواژه</label>
+    <input id="regPassword" type="password" autocomplete="new-password" required minlength="8" placeholder="حداقل ۸ نویسه">
+
+    <button class="btn primary" type="submit" id="registerSubmit">ثبت‌نام و ورود</button>
+
+    <div class="status-box hidden" id="registerError"></div>
+
+    <p class="muted tiny" style="margin-top:8px;">حساب دارید؟ <a href="/app">ورود به برنامه</a></p>
+    <a class="login-back" href="/">← بازگشت به صفحهٔ معرفی</a>
+  </form>
+</div>
+<script>
+(function(){
+  var form = document.getElementById('registerForm');
+  var errBox = document.getElementById('registerError');
+  var submitBtn = document.getElementById('registerSubmit');
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    errBox.classList.add('hidden');
+    submitBtn.disabled = true;
+    try{
+      var res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          email: document.getElementById('regEmail').value.trim().toLowerCase(),
+          password: document.getElementById('regPassword').value
+        })
+      });
+      var data = await res.json().catch(function(){ return {}; });
+      if(!res.ok || data.error) throw new Error(data.error || 'ثبت‌نام ناموفق بود. دوباره تلاش کنید.');
+      window.location.href = '/app';
+    }catch(err){
+      errBox.textContent = err.message;
+      errBox.classList.remove('hidden');
+      submitBtn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

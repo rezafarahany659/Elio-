@@ -481,10 +481,9 @@ async function showLoggedIn(user){
 }
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginSubmit').disabled=true;$('loginError').classList.add('hidden');try{const d=await api('/api/auth/login',{method:'POST',body:{email:$('loginEmail').value.trim(),password:$('loginPassword').value}});$('loginPassword').value='';await showLoggedIn(d.user);}catch(err){$('loginError').textContent=err.message;$('loginError').classList.remove('hidden');}finally{$('loginSubmit').disabled=false;}});
 $('logoutBtn').addEventListener('click',async()=>{try{await api('/api/auth/logout',{method:'POST',body:{}});}catch(_){}currentUser=null;diagnosticId=null;diagnosticSubject=null;selectedCourses=[];localStorage.removeItem(DIAG_KEY);localStorage.removeItem(DIAG_SUBJECT_KEY);$('loginScreen').classList.remove('hidden');$('loginEmail').value='';$('loginPassword').value='';$('adminNav').classList.add('hidden');});
-// No self-registration endpoint exists by design: accounts are created by the
-// admin. The button explains this instead of silently doing nothing.
+// ثبت‌نام: دکمهٔ ثبت‌نام در کارت ورود، کاربر را به صفحهٔ ثبت‌نام می‌فرستد.
 const registerBtn=document.getElementById('registerBtn');
-if(registerBtn){registerBtn.addEventListener('click',()=>{const box=$('loginError');box.textContent='ثبت‌نام مستقیم در برنامه وجود ندارد؛ حساب کاربری را مدیر سیستم می‌سازد. اگر حساب آزمایشی می‌خواهید، از اطلاعات بالای فرم استفاده کنید.';box.classList.remove('hidden');});}
+if(registerBtn){registerBtn.addEventListener('click',()=>{window.location.href='/register';});}
 async function loadAdminUsers(){
   try{
     const users=await api('/api/admin/users');

@@ -13,8 +13,10 @@ venv/
 .venv/
 env/
 
-# Logs
+# Logs and local database (created at runtime; never commit accounts or sessions)
 *.log
+data/
+logs/
 
 # OS files
 .DS_Store
