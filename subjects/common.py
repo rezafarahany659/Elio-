@@ -5,6 +5,14 @@ subjects/__init__.py, so the diagnostic engine stays single-implementation.
 """
 from __future__ import annotations
 
+from subjects.taxonomy import (
+    GRADE_LABELS,
+    GRADES,
+    TRACKS,
+    TRACK_LABELS,
+    accessible_grades,
+)
+
 # The user asked for a hard cap: a diagnostic may cover at most three books.
 MAX_BOOKS_PER_DIAGNOSTIC = 3
 
@@ -75,13 +83,27 @@ def public_course(course, registry=None) -> dict:
     return out
 
 
+def registration_options() -> dict:
+    """Grade/track choices offered at registration and in the in-app form.
+
+    Derived from the canonical taxonomy, which is exactly the structure the
+    book registries use. Every grade/track pair has at least one book
+    somewhere in the catalog, so all three tracks are valid for all grades.
+    """
+    return {
+        "grades": [{"value": g, "label": GRADE_LABELS[g]} for g in GRADES],
+        "tracks": [{"value": t, "label": TRACK_LABELS[t]} for t in TRACKS],
+    }
+
+
 def resolve_courses(registry, course_ids, grade, track, *, is_admin=False,
                     max_books=MAX_BOOKS_PER_DIAGNOSTIC, catalog_label="این درس"):
     """Validate a (possibly multi-book) selection against one subject registry.
 
     Returns ``(courses, error)``; exactly one of the two is truthy.
-    A student can only pick books inside the grade/track the admin assigned,
-    an admin may pick any book of that subject.
+    A student can only pick books inside the grade/track saved on their own
+    account (cumulative: their grade and every lower grade of the same
+    track); an admin may pick any book of that subject.
     """
     ids = normalize_course_ids(course_ids)
     if not ids:
@@ -98,6 +120,14 @@ def resolve_courses(registry, course_ids, grade, track, *, is_admin=False,
             if is_admin:
                 return [], f"کتاب انتخاب‌شده در فهرست {catalog_label} معتبر نیست."
             return [], "کتاب انتخاب‌شده جزو کتاب‌های مجاز پایه و رشتهٔ ثبت‌شدهٔ شما نیست."
+        # Defence in depth: never trust a registry's eligibility on its own —
+        # re-check the cumulative rule (same track, grade ≤ the user's own)
+        # against the raw catalog before accepting the book.
+        if not is_admin:
+            raw = next((b for b in getattr(registry, "BOOKS", []) if b.get("book_id") == cid), None)
+            if (not raw or raw.get("grade") not in accessible_grades(grade)
+                    or track not in (raw.get("tracks") or [])):
+                return [], "کتاب انتخاب‌شده جزو کتاب‌های مجاز پایه و رشتهٔ ثبت‌شدهٔ شما نیست."
         courses.append(public_course(course, registry))
     return courses, ""
 

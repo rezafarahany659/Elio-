@@ -12,6 +12,7 @@ includes اندیشه و تحقیق, بررسی, and پیشنهاد sections.
 from __future__ import annotations
 
 from subjects import common as _common
+from subjects.taxonomy import accessible_grades
 
 GRADE_LABELS: dict[str, str] = {"10": "دهم", "11": "یازدهم", "12": "دوازدهم"}
 
@@ -478,7 +479,7 @@ def eligible_books(grade: str, track: str) -> list[dict]:
     return [
         book
         for book in BOOKS
-        if book["grade"] == grade and track in book["tracks"]
+        if book["grade"] in accessible_grades(grade) and track in book["tracks"]
     ]
 
 
@@ -488,7 +489,7 @@ def all_books() -> list[dict]:
 
 def get_course(book_id: str, grade: str, track: str) -> dict | None:
     for book in BOOKS:
-        if book["book_id"] == book_id and book["grade"] == grade and track in book["tracks"]:
+        if book["book_id"] == book_id and book["grade"] in accessible_grades(grade) and track in book["tracks"]:
             return dict(book)
     return None
 

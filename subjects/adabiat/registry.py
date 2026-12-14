@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from subjects import common as _common
 
-from subjects.taxonomy import TRACK_LABELS, GRADE_LABELS
+from subjects.taxonomy import TRACK_LABELS, GRADE_LABELS, accessible_grades
 
 SHARED_LABEL = TRACK_LABELS['humanities']
 
@@ -119,7 +119,7 @@ def _record(row: dict, track: str | None = None) -> dict:
 def eligible_books(grade: str, track: str) -> list[dict]:
     if grade not in GRADE_LABELS or track not in TRACK_LABELS:
         return []
-    return [_record(r, track) for r in BOOKS if r['grade'] == grade and track in r['tracks']]
+    return [_record(r, track) for r in BOOKS if r['grade'] in accessible_grades(grade) and track in r['tracks']]
 
 
 def all_books() -> list[dict]:

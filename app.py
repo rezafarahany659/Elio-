@@ -24,7 +24,7 @@ from urllib.request import Request as URLRequest, urlopen
 import subjects as subject_catalog
 from subjects import common as subject_common
 from subjects import improvement as improvement_engine
-from subjects.taxonomy import GRADE_LABELS, TRACK_LABELS
+from subjects.taxonomy import GRADE_LABELS, TRACK_LABELS, valid_grade_track
 
 # The diagnostic engine is subject-independent; each subject package carries its
 # own book registry and its own system prompt. Loading is lazy and cached.
@@ -850,6 +850,28 @@ def user_for_token(token: str):
     return dict(row) if row and row["active"] else None
 
 
+def _profile_needed(user) -> bool:
+    """True when a non-admin account still has no valid grade/track saved.
+
+    Admins are VIP: they never need a grade/track and can open every book.
+    Students must choose a grade and track (at registration, or in the
+    in-app completion form) before they can use the diagnostics.
+    """
+    if not user:
+        return False
+    # Callers pass either a dict (session user) or a sqlite3.Row (login query);
+    # Rows have no .get(), so read through a tiny accessor that handles both.
+    def _field(key, default=None):
+        try:
+            return user[key]
+        except Exception:
+            return default
+
+    if _field("role") == "admin":
+        return False
+    return not valid_grade_track(_field("grade"), _field("track"))
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ELIO/2.0.0-RootCause"
 
@@ -924,7 +946,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(200, file_path.read_bytes(), f"{ctype}; charset=utf-8")
             if path == "/api/auth/me":
                 user = self.get_user()
+                if user:
+                    user["profile_needed"] = _profile_needed(user)
                 return self.send_json(200, {"authenticated": bool(user), "user": user})
+            if path == "/api/auth/options":
+                # Public, read-only: grade/track choices for the registration
+                # form and the in-app completion form. Same taxonomy the book
+                # registries use — no separate names are invented here.
+                return self.send_json(200, subject_common.registration_options())
             if path == "/api/health":
                 load_dotenv(ENV_FILE, override=True)
                 return self.send_json(200, {"app": "ELIO", **provider_status(), **catalog_stats(), "academic_year": "1405-1406"})
@@ -1061,8 +1090,28 @@ class Handler(BaseHTTPRequestHandler):
                 expires = (datetime.now(timezone.utc) + __import__('datetime').timedelta(days=7)).isoformat(timespec="seconds")
                 with db_conn() as con:
                     con.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)", (token_digest(token), row["id"], expires, utcnow()))
-                user = {"id": row["id"], "email": row["email"], "display_name": row["display_name"], "role": row["role"], "grade": row["grade"], "track": row["track"]}
+                user = {"id": row["id"], "email": row["email"], "display_name": row["display_name"], "role": row["role"], "grade": row["grade"], "track": row["track"], "profile_needed": _profile_needed(row)}
                 return self.send_json(200, {"ok": True, "user": user}, {"Set-Cookie": f"sddesk_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800{secure_cookie_suffix()}"})
+            if path == "/api/auth/profile":
+                if not self.require_user(): return
+                # A student may set or change ONLY their own grade/track.
+                # The UPDATE is scoped by the session user id — there is no
+                # way to touch another account through this endpoint, and any
+                # extra ids in the payload are ignored. Admins skip this
+                # entirely (they have no grade/track); the admin panel keeps
+                # precedence and can override any student at any time.
+                if self.current_user.get("role") == "admin":
+                    return self.send_error_json(400, "حساب مدیر نیازی به تعیین پایه و رشته ندارد.")
+                grade = str(data.get("grade") or "").strip()
+                track = str(data.get("track") or "").strip()
+                if not grade or not track:
+                    return self.send_error_json(400, "پایه و رشتهٔ تحصیلی را انتخاب کن.")
+                if not valid_grade_track(grade, track):
+                    return self.send_error_json(400, "پایه یا رشتهٔ انتخاب‌شده معتبر نیست. ترکیب پایه و رشته را دوباره بررسی کن.")
+                with db_conn() as con:
+                    con.execute("UPDATE users SET grade=?,track=? WHERE id=? AND role='student'", (grade, track, self.current_user["id"]))
+                self.current_user["grade"], self.current_user["track"] = grade, track
+                return self.send_json(200, {"ok": True, "grade": grade, "track": track})
             if path == "/api/auth/logout":
                 cookie = http.cookies.SimpleCookie()
                 try: cookie.load(self.headers.get("Cookie", ""))
@@ -1079,18 +1128,27 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_error_json(400, "نشانی ایمیل معتبر نیست.")
                 if len(password) < 8:
                     return self.send_error_json(400, "گذرواژه باید حداقل ۸ نویسه داشته باشد.")
+                # Grade and track are required at registration: the student
+                # chooses them, and they are saved on the account so they
+                # persist across logins with no admin involvement.
+                grade = str(data.get("grade") or "").strip()
+                track = str(data.get("track") or "").strip()
+                if not grade or not track:
+                    return self.send_error_json(400, "پایه و رشتهٔ تحصیلی را انتخاب کن.")
+                if not valid_grade_track(grade, track):
+                    return self.send_error_json(400, "پایه یا رشتهٔ انتخاب‌شده معتبر نیست. ترکیب پایه و رشته را دوباره بررسی کن.")
                 ident = str(uuid.uuid4())
                 try:
                     with db_conn() as con:
                         con.execute("INSERT INTO users(id,email,display_name,password_hash,role,active,grade,track,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                                    (ident, email, display_name, password_hash(password), "student", 1, "", "", utcnow()))
+                                    (ident, email, display_name, password_hash(password), "student", 1, grade, track, utcnow()))
                 except sqlite3.IntegrityError:
                     return self.send_error_json(409, "این ایمیل قبلاً ثبت شده است.")
                 token = secrets.token_urlsafe(36)
                 expires = (datetime.now(timezone.utc) + __import__('datetime').timedelta(days=7)).isoformat(timespec="seconds")
                 with db_conn() as con:
                     con.execute("INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)", (token_digest(token), ident, expires, utcnow()))
-                user = {"id": ident, "email": email, "display_name": display_name, "role": "student", "grade": "", "track": ""}
+                user = {"id": ident, "email": email, "display_name": display_name, "role": "student", "grade": grade, "track": track, "profile_needed": False}
                 return self.send_json(201, {"ok": True, "user": user}, {"Set-Cookie": f"sddesk_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800{secure_cookie_suffix()}"})
             if path == "/api/admin/users":
                 if not self.require_admin(): return
@@ -1190,7 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_admin:
                     grade, track = self.current_user.get("grade", ""), self.current_user.get("track", "")
                     if grade not in GRADE_LABELS or track not in TRACK_LABELS:
-                        raise ValueError("پایه و رشتهٔ حساب شما هنوز توسط مدیر تعیین نشده است.")
+                        raise ValueError("برای ساخت آزمون، ابتدا پایه و رشتهٔ تحصیلی‌ات را در پرونده‌ات کامل کن.")
                 courses, selection_error = subject_common.resolve_courses(
                     subject.registry, raw_ids, grade, track,
                     is_admin=is_admin, catalog_label=subject.catalog_label,

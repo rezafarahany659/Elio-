@@ -13,13 +13,23 @@
   <form class="login-card" id="registerForm">
     <div class="brand-mark">SD</div>
     <h2>ایجاد حساب کاربری</h2>
-    <p class="login-intro">ایمیل و گذرواژه‌ات را تعیین کن تا در ELIO ثبت‌نام کنی. پس از ثبت‌نام بلافاصله وارد برنامه می‌شوی.</p>
+    <p class="login-intro">ایمیل و گذرواژه‌ات را تعیین کن و پایه و رشتهٔ تحصیلی‌ات را انتخاب کن تا در ELIO ثبت‌نام کنی. پس از ثبت‌نام بلافاصله وارد برنامه می‌شوی و کتاب‌های مناسب پایه و رشته‌ات — و پایه‌های پایین‌تر همان رشته — برایت نمایش داده می‌شود.</p>
 
     <label for="regEmail">ایمیل</label>
     <input id="regEmail" type="email" autocomplete="email" required placeholder="name@example.com">
 
     <label for="regPassword">گذرواژه</label>
     <input id="regPassword" type="password" autocomplete="new-password" required minlength="8" placeholder="حداقل ۸ نویسه">
+
+    <label for="regGrade">پایهٔ تحصیلی</label>
+    <select id="regGrade" required>
+      <option value="" selected>پایه را انتخاب کن</option>
+    </select>
+
+    <label for="regTrack">رشتهٔ تحصیلی</label>
+    <select id="regTrack" required disabled>
+      <option value="" selected>ابتدا پایه را انتخاب کن</option>
+    </select>
 
     <button class="btn primary" type="submit" id="registerSubmit">ثبت‌نام و ورود</button>
 
@@ -34,9 +44,68 @@
   var form = document.getElementById('registerForm');
   var errBox = document.getElementById('registerError');
   var submitBtn = document.getElementById('registerSubmit');
+  var gradeSel = document.getElementById('regGrade');
+  var trackSel = document.getElementById('regTrack');
+  var options = null;
+
+  function showError(msg){
+    errBox.textContent = msg;
+    errBox.classList.remove('hidden');
+  }
+  function hideError(){ errBox.classList.add('hidden'); }
+
+  function fillTracks(grade, keep){
+    // Rebuild the track list for the chosen grade: drop anything that no
+    // longer fits and clear the previous selection when it is incompatible.
+    trackSel.innerHTML = '';
+    if(!options || !grade){
+      trackSel.disabled = true;
+      trackSel.innerHTML = '<option value="" selected>ابتدا پایه را انتخاب کن</option>';
+      return;
+    }
+    var placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'رشته را انتخاب کن';
+    trackSel.appendChild(placeholder);
+    options.tracks.forEach(function(t){
+      var opt = document.createElement('option');
+      opt.value = t.value;
+      opt.textContent = t.label;
+      trackSel.appendChild(opt);
+    });
+    trackSel.disabled = false;
+    if(keep && trackSel.querySelector('option[value="' + keep + '"]')){
+      trackSel.value = keep;
+    } else {
+      trackSel.value = '';
+    }
+  }
+
+  gradeSel.addEventListener('change', function(){ fillTracks(gradeSel.value, null); });
+  trackSel.addEventListener('change', hideError);
+  gradeSel.addEventListener('change', hideError);
+
+  fetch('/api/auth/options').then(function(r){ return r.json(); }).then(function(data){
+    options = data;
+    (data.grades || []).forEach(function(g){
+      var opt = document.createElement('option');
+      opt.value = g.value;
+      opt.textContent = g.label;
+      gradeSel.appendChild(opt);
+    });
+  }).catch(function(){
+    showError('فهرست پایه‌ها و رشته‌ها بارگذاری نشد. صفحه را تازه‌سازی کن.');
+  });
+
   form.addEventListener('submit', async function(e){
     e.preventDefault();
-    errBox.classList.add('hidden');
+    hideError();
+    var grade = gradeSel.value;
+    var track = trackSel.value;
+    if(!grade || !track){
+      showError('پایه و رشتهٔ تحصیلی را انتخاب کن.');
+      return;
+    }
     submitBtn.disabled = true;
     try{
       var res = await fetch('/api/auth/register', {
@@ -44,15 +113,16 @@
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           email: document.getElementById('regEmail').value.trim().toLowerCase(),
-          password: document.getElementById('regPassword').value
+          password: document.getElementById('regPassword').value,
+          grade: grade,
+          track: track
         })
       });
       var data = await res.json().catch(function(){ return {}; });
       if(!res.ok || data.error) throw new Error(data.error || 'ثبت‌نام ناموفق بود. دوباره تلاش کنید.');
       window.location.href = '/app';
     }catch(err){
-      errBox.textContent = err.message;
-      errBox.classList.remove('hidden');
+      showError(err.message);
       submitBtn.disabled = false;
     }
   });

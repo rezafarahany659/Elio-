@@ -34,13 +34,22 @@
 
     <section class="page active" id="page-home">
       <div class="home-welcome"><div><div class="eyebrow">به فضای مطالعه‌ات خوش آمدی</div><h2>از کجا ادامه می‌دهیم؟</h2><p>کارهایت را مرتب کن، برنامه‌ات را ببین یا سراغ عیب‌یابی درسی برو.</p></div><div class="home-date" id="homeDate"></div></div>
+      <div class="panel hidden" id="profilePanel">
+        <div class="panel-head"><div><h3 id="profileHeading">پایه و رشتهٔ تحصیلی</h3><p id="profileIntro">پایه و رشتهٔ تحصیلی‌ات را انتخاب کن تا کتاب‌های مناسب خودت — و پایه‌های پایین‌تر همان رشته — برای ساخت آزمون در دسترس باشد.</p></div></div>
+        <form id="profileForm" class="form-grid">
+          <div><label for="profileGrade">پایهٔ تحصیلی</label><select id="profileGrade" required><option value="">پایه را انتخاب کن</option></select></div>
+          <div><label for="profileTrack">رشتهٔ تحصیلی</label><select id="profileTrack" required disabled><option value="">ابتدا پایه را انتخاب کن</option></select></div>
+          <button class="btn primary" type="submit">ذخیرهٔ پایه و رشته</button>
+        </form>
+        <div class="status-box hidden" id="profileStatus" role="alert"></div>
+      </div>
       <div class="home-grid">
         <button class="home-card" data-home-page="tasks"><span class="home-icon">☑</span><strong>وظایف</strong><small>کارهای روزانه و اولویت‌ها</small><span class="home-metric"><b id="homeOpenTasks">۰</b><small>وظیفهٔ باز</small></span></button>
         <button class="home-card" data-home-page="schedule"><span class="home-icon">▦</span><strong>برنامه</strong><small>کلاس‌ها و برنامهٔ هفتگی</small><span class="home-metric"><b id="homeScheduleCount">۰</b><small>فعالیت ثبت‌شده</small></span></button>
         <button class="home-card" data-home-page="math"><span class="home-icon">∑</span><strong>دستیار ریاضی</strong><small>عیب‌یابی ریشه‌ای کتاب‌های ریاضی دورهٔ متوسطهٔ دوم</small><span class="home-metric"><b>۷</b><small>پاسخ در هر آزمون</small></span></button>
         <button class="home-card" data-home-page="adabiat"><span class="home-icon">✒</span><strong>دستیار ادبیات</strong><small>عیب‌یابی ریشه‌ای کتاب‌های علوم و فنون ادبی رشتهٔ علوم انسانی</small><span class="home-metric"><b>۷</b><small>پاسخ در هر آزمون</small></span></button>
       </div>
-      <div class="panel home-note"><div class="panel-head"><div><h3>یادآوری</h3><p>هر دستیار یک درس را پوشش می‌دهد و در هر آزمون می‌توانی تا سه کتاب را با هم انتخاب کنی.</p></div></div><p class="muted">برای استفاده از عیب‌یابی، مدیر باید کلید یکی از سرویس‌های هوش مصنوعی را در تنظیمات ثبت کند. پایه و رشتهٔ هر دانش‌آموز نیز در پنل مدیریت تعیین می‌شود.</p></div>
+      <div class="panel home-note"><div class="panel-head"><div><h3>یادآوری</h3><p>هر دستیار یک درس را پوشش می‌دهد و در هر آزمون می‌توانی تا سه کتاب را با هم انتخاب کنی.</p></div></div><p class="muted">برای استفاده از عیب‌یابی، مدیر باید کلید یکی از سرویس‌های هوش مصنوعی را در تنظیمات ثبت کند. پایه و رشتهٔ تحصیلی هر دانش‌آموز هنگام ثبت‌نام توسط خود او انتخاب می‌شود و در پنل مدیریت نیز قابل اصلاح است.</p></div>
     </section>
 
     <section class="page" id="page-tasks">
@@ -77,7 +86,7 @@
 
     <section class="page" id="page-diagnostic">
       <div class="intro"><div><h2 id="diagPageTitle">موتور عیب‌یاب</h2><p id="diagPageSubtitle">تشخیص ریشه‌ای دشواری‌ها بر اساس کتاب‌های انتخاب‌شده و شواهد پاسخ‌ها.</p></div><div class="math-badge"><span id="diagPageIcon">∑</span> <span id="studentPathBadge">مسیر آموزشی</span></div></div>
-      <div class="panel math-scope"><strong id="studentPathHeading">مسیر آموزشی ثبت‌شده توسط مدیر</strong><span id="studentPathText">در حال دریافت اطلاعات حساب…</span><small id="studentPathHint">فقط کتاب‌های مجاز همین پایه و رشته نمایش داده می‌شوند.</small></div>
+      <div class="panel math-scope"><strong id="studentPathHeading">مسیر آموزشی شما</strong><span id="studentPathText">در حال دریافت اطلاعات حساب…</span><small id="studentPathHint">کتاب‌های رشتهٔ شما تا پایه‌تان — شامل پایه‌های پایین‌تر همان رشته — نمایش داده می‌شوند.</small></div>
       <div class="panel" id="diagnosticPanel">
         <div id="diagError" class="status-box error hidden" role="alert" aria-live="assertive"></div>
         <div id="diagSetup" class="diag-setup"><div class="panel-head"><div><h3>شروع آزمون تشخیصی</h3><p>یک مسئلهٔ چندمهارتی آغاز می‌شود و سؤال‌های بعدی براساس پاسخ‌ها انتخاب می‌شوند.</p></div></div>

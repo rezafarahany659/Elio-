@@ -390,9 +390,9 @@ async function loadSubjectCourses(){
     const meta=subjectMeta();
     $('studentPathBadge').textContent=isAdmin?'همهٔ کتاب‌ها':`${data.grade_label} · ${data.track_label}`;
     $('studentPathText').textContent=isAdmin?`مدیر · دسترسی کامل به ${diagnosticCourseList.length.toLocaleString('fa-IR')} کتاب`:`${data.grade_label} · ${data.track_label}`;
-    $('studentPathHeading').textContent=isAdmin?'دسترسی مدیر به موتور عیب‌یاب':'مسیر آموزشی ثبت‌شده توسط مدیر';
+    $('studentPathHeading').textContent=isAdmin?'دسترسی مدیر به موتور عیب‌یاب':'مسیر آموزشی شما';
     if(!diagnosticCourseList.length){
-      box.innerHTML='<p class="muted tiny">کتابی برای این درس در مسیر آموزشی تو ثبت نشده است.</p>';
+      box.innerHTML='<p class="muted tiny">هنوز درسی برای پایه و رشتهٔ تو در دسترس نیست. اگر پایه یا رشته‌ات تعیین نشده، آن را در صفحهٔ خانه کامل کن.</p>';
       $('diagStart').disabled=true;
       $('studentPathHint').textContent='فهرست کتاب‌ها بارگذاری نشد.';
       renderCourseCount();
@@ -406,8 +406,8 @@ async function loadSubjectCourses(){
     box.querySelectorAll('input[data-course]').forEach(input=>input.addEventListener('change',onCourseToggle));
     $('courseSelectHint').textContent=isAdmin
       ?`می‌توانی تا ${MAX_BOOKS.toLocaleString('fa-IR')} کتاب را با هم انتخاب کنی؛ محدودهٔ سؤال‌ها همان مجموعه است.`
-      :`فقط کتاب‌های پایه و رشتهٔ ثبت‌شده برای حساب تو نمایش داده می‌شوند؛ تا ${MAX_BOOKS.toLocaleString('fa-IR')} کتاب قابل انتخاب است.`;
-    $('studentPathHint').textContent=isAdmin?`${diagnosticCourseList.length.toLocaleString('fa-IR')} کتاب قابل انتخاب برای مدیر.`:`${diagnosticCourseList.length.toLocaleString('fa-IR')} کتاب مجاز برای این پایه و رشته.`;
+      :`کتاب‌های رشتهٔ تو تا پایه‌ات نمایش داده می‌شوند — پایه‌های پایین‌تر همان رشته هم شامل می‌شود؛ تا ${MAX_BOOKS.toLocaleString('fa-IR')} کتاب قابل انتخاب است.`;
+    $('studentPathHint').textContent=isAdmin?`${diagnosticCourseList.length.toLocaleString('fa-IR')} کتاب قابل انتخاب برای مدیر.`:`${diagnosticCourseList.length.toLocaleString('fa-IR')} کتاب از رشتهٔ شما تا پایهٔ شما.`;
     renderCourseCount();
   }catch(e){
     box.innerHTML='<p class="muted tiny">خطا در دریافت فهرست کتاب‌ها</p>';
@@ -455,6 +455,48 @@ $('testConnection').addEventListener('click',async()=>{
   finally{$('testConnection').disabled=false}
 });
 
+// پایه/رشتهٔ دانش‌آموز: پنل خانه برای تکمیل (کاربران قدیمی بدون پایه/رشته)
+// و ویرایش حساب خودشان. مدیر (VIP) این پنل را نمی‌بیند.
+let profileOptions=null;
+function fillProfileTracks(grade,keep){
+  const sel=$('profileTrack');if(!sel)return;
+  sel.innerHTML='';
+  if(!profileOptions||!grade){sel.disabled=true;sel.innerHTML='<option value="">ابتدا پایه را انتخاب کن</option>';return;}
+  sel.innerHTML='<option value="">رشته را انتخاب کن</option>'+profileOptions.tracks.map(t=>`<option value="${esc(t.value)}">${esc(t.label)}</option>`).join('');
+  sel.disabled=false;
+  sel.value=(keep&&profileOptions.tracks.some(t=>t.value===keep))?keep:'';
+}
+async function loadProfilePanel(){
+  const panel=$('profilePanel');if(!panel||!currentUser)return;
+  if(currentUser.role==='admin'){panel.classList.add('hidden');return;}
+  try{
+    if(!profileOptions)profileOptions=await api('/api/auth/options');
+    const gradeSel=$('profileGrade'),trackSel=$('profileTrack');
+    gradeSel.innerHTML='<option value="">پایه را انتخاب کن</option>'+profileOptions.grades.map(g=>`<option value="${esc(g.value)}">${esc(g.label)}</option>`).join('');
+    gradeSel.value=currentUser.grade||'';
+    fillProfileTracks(gradeSel.value,currentUser.track||'');
+    const needed=!!currentUser.profile_needed||!currentUser.grade||!currentUser.track;
+    $('profileHeading').textContent=needed?'پایه و رشته‌ات را کامل کن':'پایه و رشتهٔ تحصیلی';
+    $('profileIntro').textContent=needed
+      ?'برای ساخت آزمون، ابتدا پایه و رشتهٔ تحصیلی‌ات را انتخاب کن. کتاب‌های مناسب خودت — و پایه‌های پایین‌تر همان رشته — برایت نمایش داده می‌شود.'
+      :'پایه و رشتهٔ تحصیلی‌ات روی حساب ذخیره می‌شود و کتاب‌های مجاز بر اساس آن نمایش داده می‌شود — رشتهٔ خودت تا پایه‌ات، شامل پایه‌های پایین‌تر همان رشته.';
+    panel.classList.remove('hidden');
+  }catch(e){/* panel stays hidden on error; diagnostic start still guards server-side */}
+}
+$('profileGrade')?.addEventListener('change',e=>{fillProfileTracks(e.target.value,null);$('profileStatus').classList.add('hidden');});
+$('profileTrack')?.addEventListener('change',()=>$('profileStatus').classList.add('hidden'));
+$('profileForm')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const grade=$('profileGrade').value,track=$('profileTrack').value;
+  if(!grade||!track){status('profileStatus','پایه و رشتهٔ تحصیلی را انتخاب کن.',true);return;}
+  try{
+    const saved=await api('/api/auth/profile',{method:'POST',body:{grade,track}});
+    currentUser.grade=saved.grade;currentUser.track=saved.track;currentUser.profile_needed=false;
+    status('profileStatus','پایه و رشته ذخیره شد. حالا کتاب‌های مجازت نمایش داده می‌شود.');
+    await loadSubjectCourses();
+  }catch(err){status('profileStatus',err.message,true);}
+});
+
 async function showLoggedIn(user){
   currentUser=user;
   SETTINGS_KEY='sddesk.display.v1.'+user.id;
@@ -472,6 +514,7 @@ async function showLoggedIn(user){
   $('adminNav').classList.toggle('hidden',user.role!=='admin');
   if(user.role==='admin')$('userChip').title='مدیر سیستم';
   await Promise.all([loadTasks(),loadSchedule(),refreshHealth()]);
+  await loadProfilePanel();
   await loadSubjects();
   if(user.role==='admin'){await loadSettings();await loadAdminUsers();}
   renderSubjectHeader();

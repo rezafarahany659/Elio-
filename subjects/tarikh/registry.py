@@ -21,6 +21,7 @@ actually teaches.
 from __future__ import annotations
 
 from subjects import common as _common
+from subjects.taxonomy import accessible_grades
 
 GRADE_LABELS = {"10": "دهم", "11": "یازدهم", "12": "دوازدهم"}
 TRACK_LABELS = {
@@ -512,7 +513,7 @@ BOOKS: list[dict] = [
 
 
 def eligible_books(grade: str, track: str) -> list[dict]:
-    return [b for b in BOOKS if b["grade"] == grade and track in b["tracks"]]
+    return [b for b in BOOKS if b["grade"] in accessible_grades(grade) and track in b["tracks"]]
 
 
 def all_books() -> list[dict]:
@@ -521,7 +522,7 @@ def all_books() -> list[dict]:
 
 def get_course(book_id: str, grade: str, track: str) -> dict | None:
     for b in BOOKS:
-        if b["book_id"] == book_id and b["grade"] == grade and track in b["tracks"]:
+        if b["book_id"] == book_id and b["grade"] in accessible_grades(grade) and track in b["tracks"]:
             return dict(b)
     return None
 
