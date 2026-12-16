@@ -1349,7 +1349,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not subject:
                     return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
                 sid = match.group(2)
-                answer = str(data.get("answer") or "").strip()[:12000]
+                submitted_answer = str(data.get("answer") or "")[:12000]
+                answer = submitted_answer.strip()
                 image_url = validate_image_data_url(str(data.get("image_data_url") or ""))
                 if not answer and not image_url:
                     return self.send_error_json(400, "پاسخت را بنویس یا عکس چک‌نویس را پیوست کن.")
@@ -1384,7 +1385,7 @@ class Handler(BaseHTTPRequestHandler):
                         learning_memory.record_event(
                             con, diagnostic_id=sid, user_id=self.current_user["id"],
                             event_type="answer", turn_index=new_turn,
-                            payload={"answer": answer, "image_attached": bool(image_url),
+                            payload={"answer": submitted_answer, "image_attached": bool(image_url),
                                      "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
                             created_at=utcnow(),
                         )
@@ -1407,7 +1408,7 @@ class Handler(BaseHTTPRequestHandler):
                         learning_memory.record_event(
                             con, diagnostic_id=sid, user_id=self.current_user["id"],
                             event_type="answer", turn_index=new_turn,
-                            payload={"answer": answer, "image_attached": bool(image_url),
+                            payload={"answer": submitted_answer, "image_attached": bool(image_url),
                                      "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
                             created_at=utcnow(),
                         )
@@ -1434,7 +1435,7 @@ class Handler(BaseHTTPRequestHandler):
                     learning_memory.record_event(
                         con, diagnostic_id=sid, user_id=self.current_user["id"],
                         event_type="answer", turn_index=new_turn,
-                        payload={"answer": answer, "image_attached": bool(image_url),
+                        payload={"answer": submitted_answer, "image_attached": bool(image_url),
                                  "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
                         created_at=utcnow(),
                     )
@@ -1468,7 +1469,12 @@ class Handler(BaseHTTPRequestHandler):
                 messages.append({"role": "assistant", "content": json.dumps(result, ensure_ascii=False)})
                 report = normalize_report(result, int(row["turns"]), forced_stop=True, courses=courses, subject=subject)
                 with db_conn() as con:
-                    con.execute("UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=?", (json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, int(row["turns"]), subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]))
+                    cur = con.execute(
+                        "UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=? AND subject_id=? AND status='active' AND turns=?",
+                        (json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, int(row["turns"]), subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"], subject.subject_id, int(row["turns"])),
+                    )
+                    if cur.rowcount != 1:
+                        return self.send_error_json(409, "این آزمون هم‌زمان توسط درخواست دیگری پایان یافته است؛ صفحه را تازه کن.")
                     learning_memory.record_event(
                         con, diagnostic_id=sid, user_id=self.current_user["id"],
                         event_type="report", turn_index=int(row["turns"]),
