@@ -175,7 +175,6 @@ def backfill_legacy_sessions(con: sqlite3.Connection) -> int:
                     continue
                 question = str(output.get("next_question") or "").strip()
                 if question:
-                    turn = min(int(row[3] or 0) + 1, 8)
                     # In a transcript, the number of submitted answers so far
                     # determines the question currently being shown.
                     answer_turns = [
