@@ -135,7 +135,7 @@ def backfill_legacy_sessions(con: sqlite3.Connection) -> int:
             pass
         model = state.get("model") if isinstance(state, dict) else None
 
-        for message in messages:
+        for message_index, message in enumerate(messages):
             if not isinstance(message, dict):
                 continue
             role = message.get("role")
@@ -180,7 +180,7 @@ def backfill_legacy_sessions(con: sqlite3.Connection) -> int:
                     # determines the question currently being shown.
                     answer_turns = [
                         int(m.group(1))
-                        for prior in messages[:messages.index(message)]
+                        for prior in messages[:message_index]
                         if isinstance(prior, dict)
                         and prior.get("role") == "user"
                         and isinstance(prior.get("content"), str)
