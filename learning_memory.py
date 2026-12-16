@@ -1,13 +1,23 @@
-"""Append-only, user-scoped event history for diagnostic sessions."""
+"""Append-only, user-scoped event history for diagnostic sessions.
+
+Legacy sessions are imported from their existing messages_json transcript once,
+without changing or deleting the original diagnostic record.
+"""
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
 EVENT_TYPES = frozenset({"question", "answer", "report", "improvement"})
+ANSWER_PREFIX = re.compile(
+    r"^پاسخ دانش‌آموز \(نوبت (\d+)[^)]*\):\n(.*)$",
+    flags=re.DOTALL,
+)
+IMAGE_MARKER = "\n[دانش‌آموز یک تصویر چک‌نویس هم فرستاده است. محتوای تصویر ضمیمه را بررسی کن.]"
 
 
 def ensure_schema(con: sqlite3.Connection) -> None:
@@ -89,6 +99,135 @@ def has_event(
         (diagnostic_id, user_id, event_type, turn_index),
     ).fetchone()
     return row is not None
+
+
+def backfill_legacy_sessions(con: sqlite3.Connection) -> int:
+    """Import older diagnostics from messages_json once; keep original rows intact."""
+    rows = con.execute(
+        """
+        SELECT d.id, d.user_id, d.status, d.turns, d.messages_json,
+               d.report_json, d.state_json, d.updated_at
+        FROM math_diagnostics AS d
+        WHERE d.user_id <> ''
+          AND NOT EXISTS (
+              SELECT 1 FROM diagnostic_events AS e
+              WHERE e.diagnostic_id=d.id AND e.user_id=d.user_id
+          )
+        ORDER BY d.created_at ASC
+        """
+    ).fetchall()
+    imported = 0
+
+    for row in rows:
+        diagnostic_id, user_id = row[0], row[1]
+        try:
+            messages = json.loads(row[4] or "[]")
+        except (TypeError, ValueError):
+            messages = []
+        if not isinstance(messages, list):
+            messages = []
+
+        event_time = str(row[7] or "")
+        state = {}
+        try:
+            state = json.loads(row[6] or "{}")
+        except (TypeError, ValueError):
+            pass
+        model = state.get("model") if isinstance(state, dict) else None
+
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            body = message.get("content", "")
+
+            if role == "user" and isinstance(body, str):
+                match = ANSWER_PREFIX.match(body)
+                if match:
+                    turn = int(match.group(1))
+                    raw_answer = match.group(2)
+                    image_attached = IMAGE_MARKER in raw_answer
+                    answer = raw_answer.replace(IMAGE_MARKER, "")
+                    if answer.endswith("\n") and image_attached:
+                        answer = answer[:-1]
+                    record_event(
+                        con,
+                        diagnostic_id=diagnostic_id,
+                        user_id=user_id,
+                        event_type="answer",
+                        turn_index=turn,
+                        payload={
+                            "answer": answer,
+                            "image_attached": image_attached,
+                            "legacy_import": True,
+                        },
+                        created_at=event_time,
+                    )
+                    imported += 1
+                continue
+
+            if role == "assistant" and isinstance(body, str):
+                try:
+                    output = json.loads(body)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(output, dict):
+                    continue
+                question = str(output.get("next_question") or "").strip()
+                if question:
+                    turn = min(int(row[3] or 0) + 1, 8)
+                    # In a transcript, the number of submitted answers so far
+                    # determines the question currently being shown.
+                    answer_turns = [
+                        int(m.group(1))
+                        for prior in messages[:messages.index(message)]
+                        if isinstance(prior, dict)
+                        and prior.get("role") == "user"
+                        and isinstance(prior.get("content"), str)
+                        for m in [ANSWER_PREFIX.match(prior["content"])]
+                        if m
+                    ]
+                    turn = max(answer_turns, default=0) + 1
+                    if not has_event(
+                        con, diagnostic_id=diagnostic_id, user_id=user_id,
+                        event_type="question", turn_index=turn,
+                    ):
+                        record_event(
+                            con,
+                            diagnostic_id=diagnostic_id,
+                            user_id=user_id,
+                            event_type="question",
+                            turn_index=turn,
+                            payload={
+                                "question": question,
+                                "answer_format": output.get("answer_format", ""),
+                                "request_scratchwork": bool(output.get("request_scratchwork")),
+                                "neutral_message": output.get("neutral_message", ""),
+                                "model": model,
+                                "legacy_import": True,
+                            },
+                            created_at=event_time,
+                        )
+                        imported += 1
+
+        if row[2] == "complete" and row[5]:
+            try:
+                report = json.loads(row[5])
+            except (TypeError, ValueError):
+                report = None
+            if isinstance(report, dict) and report:
+                record_event(
+                    con,
+                    diagnostic_id=diagnostic_id,
+                    user_id=user_id,
+                    event_type="report",
+                    turn_index=int(row[3] or 0),
+                    payload={"report": report, "model": model, "legacy_import": True},
+                    created_at=event_time,
+                )
+                imported += 1
+
+    return imported
 
 
 def list_events(
