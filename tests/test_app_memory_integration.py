@@ -78,8 +78,16 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
             headers=headers,
             method=method or ("POST" if data is not None else "GET"),
         )
-        with urlopen(request, timeout=8) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
+        try:
+            with urlopen(request, timeout=8) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            body = error.read().decode("utf-8", errors="replace")
+            log_path = app.LOG_DIR / "sddesk.log"
+            log_tail = log_path.read_text(encoding="utf-8")[-8000:] if log_path.exists() else ""
+            raise AssertionError(
+                f"HTTP {error.code} for {path}: {body}\\nSERVER LOG:\\n{log_tail}"
+            ) from error
 
     def test_start_answer_report_and_history_are_saved(self):
         owner_id, owner_token = self.create_account("admin")
