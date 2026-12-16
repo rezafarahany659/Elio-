@@ -144,6 +144,10 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn("targets", improved["improvement"])
 
+        # Simulate a process restart: schema initialization must preserve the
+        # event log and must not backfill duplicate events over new records.
+        app.init_db()
+
         status, history = self.request_json(
             f"/api/math/diagnostic/{diagnostic_id}/history", owner_token
         )
@@ -153,10 +157,18 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
             [event["event_type"] for event in history["events"]],
             ["question", "answer", "report", "improvement"],
         )
+        question_event = next(
+            event for event in history["events"] if event["event_type"] == "question"
+        )
         answer_event = next(
             event for event in history["events"] if event["event_type"] == "answer"
         )
+        report_event = next(
+            event for event in history["events"] if event["event_type"] == "report"
+        )
+        self.assertEqual(question_event["payload"]["question"], question_result["next_question"])
         self.assertEqual(answer_event["payload"]["answer"], submitted_answer)
+        self.assertEqual(report_event["payload"]["report"]["summary"], "گزارش آزمایشی")
 
         with app.db_conn() as con:
             saved_owner = con.execute(
