@@ -83,6 +83,8 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
             with urlopen(request, timeout=8) as response:
                 return response.status, json.loads(response.read().decode("utf-8"))
         except HTTPError as error:
+            if error.code < 500:
+                raise
             body = error.read().decode("utf-8", errors="replace")
             log_path = app.LOG_DIR / "sddesk.log"
             log_tail = log_path.read_text(encoding="utf-8")[-8000:] if log_path.exists() else ""
