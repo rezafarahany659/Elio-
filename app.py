@@ -21,6 +21,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote
 from urllib.request import Request as URLRequest, urlopen
 
+import learning_memory
 import subjects as subject_catalog
 from subjects import common as subject_common
 from subjects import improvement as improvement_engine
@@ -228,6 +229,7 @@ def init_db() -> None:
           report_json TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
         """)
+        learning_memory.ensure_schema(con)
         # Safe in-place migration: preserve old accounts and sessions.
         user_columns = {row[1] for row in con.execute("PRAGMA table_info(users)").fetchall()}
         if "grade" not in user_columns:
@@ -1013,6 +1015,28 @@ class Handler(BaseHTTPRequestHandler):
                 with db_conn() as con:
                     rows = con.execute("SELECT id,grade,track,course_id,course_ids,status,turns,created_at,updated_at FROM math_diagnostics WHERE user_id=? AND subject_id=? ORDER BY created_at DESC LIMIT 20", (self.current_user["id"], subject.subject_id)).fetchall()
                 return self.send_json(200, [dict(row) for row in rows])
+            history_match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/history", path, re.I)
+            if history_match:
+                if not self.require_user(): return
+                subject = subject_or_404(history_match.group(1))
+                if not subject:
+                    return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
+                sid = history_match.group(2)
+                with db_conn() as con:
+                    row = con.execute(
+                        "SELECT id,status,turns,created_at,updated_at FROM math_diagnostics WHERE id=? AND user_id=? AND subject_id=?",
+                        (sid, self.current_user["id"], subject.subject_id),
+                    ).fetchone()
+                    if not row:
+                        return self.send_error_json(404, "آزمون پیدا نشد.")
+                    events = learning_memory.list_events(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"]
+                    )
+                return self.send_json(200, {
+                    "diagnostic_id": row["id"], "status": row["status"],
+                    "answered_turns": row["turns"], "created_at": row["created_at"],
+                    "updated_at": row["updated_at"], "events": events,
+                })
             if path == "/api/admin/users":
                 if not self.require_admin(): return
                 with db_conn() as con:
@@ -1284,6 +1308,18 @@ class Handler(BaseHTTPRequestHandler):
                         "INSERT INTO math_diagnostics(id,grade,track,course_id,course_ids,subject_id,excluded_topics,status,turns,messages_json,state_json,question_json,report_json,created_at,updated_at,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (sid, grade, track, course_ids[0], ",".join(course_ids), subject.subject_id, excluded, "active", 0, json.dumps(messages, ensure_ascii=False), json.dumps(state, ensure_ascii=False), json.dumps(question_data, ensure_ascii=False), json.dumps({}, ensure_ascii=False), now, now, self.current_user["id"]),
                     )
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="question", turn_index=1,
+                        payload={
+                            "question": question_data["next_question"],
+                            "answer_format": question_data["answer_format"],
+                            "request_scratchwork": question_data["request_scratchwork"],
+                            "neutral_message": question_data["neutral_message"],
+                            "model": model,
+                        },
+                        created_at=now,
+                    )
                 return self.send_json(200, {**assistant_msg, "session_id": sid, "model": model, "subject": subject.meta, "course": courses[0], "courses": courses})
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/answer", path, re.I)
             if match:
@@ -1323,6 +1359,19 @@ class Handler(BaseHTTPRequestHandler):
                         cur = con.execute("UPDATE math_diagnostics SET status='complete',turns=?,messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=? AND turns=?", (new_turn, json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, new_turn, subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"], expected_turns))
                         if cur.rowcount != 1:
                             return self.send_error_json(409, "این آزمون همین حالا توسط یک درخواست دیگر به‌روز شده است؛ صفحه را تازه کن و دوباره تلاش کن.")
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="answer", turn_index=new_turn,
+                            payload={"answer": answer, "image_attached": bool(image_url),
+                                     "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
+                            created_at=utcnow(),
+                        )
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="report", turn_index=new_turn,
+                            payload={"report": report, "model": model, "forced_stop": False},
+                            created_at=utcnow(),
+                        )
                     return self.send_json(200, {"status": "complete", "answered_turns": new_turn, "report": report, "model": model})
                 if new_turn >= MAX_ANSWERS:
                     messages.append({"role": "user", "content": "دانش‌آموز اکنون ۷ پاسخ داده است. طبق شرط توقف، آزمون را همین حالا تمام کن و گزارش نهایی را در قالب JSON تعریف‌شده و به‌صورت فشرده برگردان؛ سؤال دیگری نپرس."})
@@ -1333,6 +1382,19 @@ class Handler(BaseHTTPRequestHandler):
                         cur = con.execute("UPDATE math_diagnostics SET status='complete',turns=?,messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=? AND turns=?", (new_turn, json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, forced_model, new_turn, subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"], expected_turns))
                         if cur.rowcount != 1:
                             return self.send_error_json(409, "این آزمون همین حالا توسط یک درخواست دیگر به‌روز شده است؛ صفحه را تازه کن و دوباره تلاش کن.")
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="answer", turn_index=new_turn,
+                            payload={"answer": answer, "image_attached": bool(image_url),
+                                     "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
+                            created_at=utcnow(),
+                        )
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="report", turn_index=new_turn,
+                            payload={"report": report, "model": forced_model, "forced_stop": True},
+                            created_at=utcnow(),
+                        )
                     return self.send_json(200, {"status": "complete", "answered_turns": new_turn, "report": report, "model": forced_model})
                 question_data = {
                     "next_question": str(result.get("next_question") or "").strip(),
@@ -1347,6 +1409,25 @@ class Handler(BaseHTTPRequestHandler):
                     cur = con.execute("UPDATE math_diagnostics SET turns=?,messages_json=?,state_json=?,question_json=?,updated_at=? WHERE id=? AND user_id=? AND turns=?", (new_turn, json.dumps(messages, ensure_ascii=False), json.dumps(state, ensure_ascii=False), json.dumps(question_data, ensure_ascii=False), utcnow(), sid, self.current_user["id"], expected_turns))
                     if cur.rowcount != 1:
                         return self.send_error_json(409, "این آزمون همین حالا توسط یک درخواست دیگر به‌روز شده است؛ صفحه را تازه کن و دوباره تلاش کن.")
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="answer", turn_index=new_turn,
+                        payload={"answer": answer, "image_attached": bool(image_url),
+                                 "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
+                        created_at=utcnow(),
+                    )
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="question", turn_index=new_turn + 1,
+                        payload={
+                            "question": question_data["next_question"],
+                            "answer_format": question_data["answer_format"],
+                            "request_scratchwork": question_data["request_scratchwork"],
+                            "neutral_message": question_data["neutral_message"],
+                            "model": model,
+                        },
+                        created_at=utcnow(),
+                    )
                 return self.send_json(200, {"status": "in_progress", "answered_turns": new_turn, **question_data, "model": model})
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/stop", path, re.I)
             if match:
@@ -1366,6 +1447,12 @@ class Handler(BaseHTTPRequestHandler):
                 report = normalize_report(result, int(row["turns"]), forced_stop=True, courses=courses, subject=subject)
                 with db_conn() as con:
                     con.execute("UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=?", (json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, int(row["turns"]), subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]))
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="report", turn_index=int(row["turns"]),
+                        payload={"report": report, "model": model, "forced_stop": True},
+                        created_at=utcnow(),
+                    )
                 return self.send_json(200, {"status": "complete", "answered_turns": row["turns"], "report": report, "model": model})
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/improvement", path, re.I)
             if match:
@@ -1394,6 +1481,12 @@ class Handler(BaseHTTPRequestHandler):
                     con.execute(
                         "UPDATE math_diagnostics SET report_json=?,updated_at=? WHERE id=? AND user_id=?",
                         (json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]),
+                    )
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="improvement", turn_index=int(row["turns"]),
+                        payload={"improvement": improvement},
+                        created_at=utcnow(),
                     )
                 return self.send_json(200, {"status": "complete", "improvement": improvement, "report": report})
             return self.send_error_json(404, "مسیر درخواستی پیدا نشد.")
