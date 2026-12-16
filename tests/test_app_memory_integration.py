@@ -17,6 +17,7 @@ from unittest.mock import patch
 _TEST_ROOT = tempfile.TemporaryDirectory(prefix="elio-memory-integration-")
 os.environ["SDDESK_DATA_DIR"] = os.path.join(_TEST_ROOT.name, "data")
 os.environ["SDDESK_LOG_DIR"] = os.path.join(_TEST_ROOT.name, "logs")
+os.environ["OPENROUTER_API_KEY"] = "ci-placeholder-not-a-real-key"
 
 import app  # noqa: E402  (environment must be set before app initializes SQLite)
 
