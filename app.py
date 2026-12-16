@@ -287,6 +287,9 @@ def init_db() -> None:
             if "user_id" not in cols:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
             con.execute(f"UPDATE {table} SET user_id=? WHERE user_id='' OR user_id IS NULL", (admin_id,))
+        # Import historical conversations once so older exams are visible in
+        # the same structured history as newly created exams.
+        learning_memory.backfill_legacy_sessions(con)
         # Ten demo student accounts. «ارائه ۱» and «ارائه ۲» are the two
         # accounts meant to be handed to a presenter/mentor; the rest are plain
         # students. Together they cover every grade and all three tracks, so
