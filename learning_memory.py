@@ -34,6 +34,8 @@ def ensure_schema(con: sqlite3.Connection) -> None:
             payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_diagnostic_events_identity
+            ON diagnostic_events(diagnostic_id, user_id, event_type, turn_index);
         CREATE INDEX IF NOT EXISTS idx_diagnostic_events_session
             ON diagnostic_events(user_id, diagnostic_id, id);
         CREATE INDEX IF NOT EXISTS idx_diagnostic_events_user_time
@@ -64,9 +66,9 @@ def record_event(
     if not created_at:
         raise ValueError("created_at is required")
 
-    cursor = con.execute(
+    con.execute(
         """
-        INSERT INTO diagnostic_events
+        INSERT OR IGNORE INTO diagnostic_events
             (diagnostic_id, user_id, event_type, turn_index, payload_json, created_at)
         VALUES (?, ?, ?, ?, ?, ?)
         """,
@@ -79,7 +81,16 @@ def record_event(
             created_at,
         ),
     )
-    return int(cursor.lastrowid)
+    row = con.execute(
+        """
+        SELECT id FROM diagnostic_events
+        WHERE diagnostic_id=? AND user_id=? AND event_type=? AND turn_index=?
+        """,
+        (diagnostic_id, user_id, event_type, turn_index),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("event insert failed")
+    return int(row[0])
 
 
 def has_event(
