@@ -113,7 +113,7 @@ class LearningMemoryTests(unittest.TestCase):
                 "status": "in_progress", "next_question": "سؤال اول",
                 "answer_format": "پاسخ تشریحی"
             }, ensure_ascii=False)},
-            {"role": "user", "content": "پاسخ دانش‌آموز (نوبت 1 از حداکثر 7؛ 6 پاسخ دیگر باقی است):\\nپاسخ من"},
+            {"role": "user", "content": "پاسخ دانش‌آموز (نوبت 1 از حداکثر 7؛ 6 پاسخ دیگر باقی است):\nپاسخ من"},
             {"role": "assistant", "content": json.dumps({
                 "next_question": "سؤال دوم", "answer_format": "کوتاه"
             }, ensure_ascii=False)},
