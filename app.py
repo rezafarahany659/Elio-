@@ -1081,6 +1081,12 @@ class Handler(BaseHTTPRequestHandler):
                                 "UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=?",
                                 (json.dumps(messages, ensure_ascii=False), json.dumps({"model": model, "answered": int(row["turns"])}, ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]),
                             )
+                            learning_memory.record_event(
+                                con, diagnostic_id=sid, user_id=self.current_user["id"],
+                                event_type="report", turn_index=int(row["turns"]),
+                                payload={"report": report, "model": model, "legacy_repair": True},
+                                created_at=utcnow(),
+                            )
                         return self.send_json(200, {"status": "complete", "report": report, "answered_turns": row["turns"]})
                     question_data = {
                         "next_question": str(result.get("next_question") or "").strip(),
@@ -1094,6 +1100,19 @@ class Handler(BaseHTTPRequestHandler):
                         con.execute(
                             "UPDATE math_diagnostics SET messages_json=?,state_json=?,question_json=?,updated_at=? WHERE id=? AND user_id=?",
                             (json.dumps(messages, ensure_ascii=False), json.dumps({"model": model, "answered": int(row["turns"])}, ensure_ascii=False), json.dumps(question_data, ensure_ascii=False), utcnow(), sid, self.current_user["id"]),
+                        )
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="question", turn_index=int(row["turns"]) + 1,
+                            payload={
+                                "question": question_data["next_question"],
+                                "answer_format": question_data["answer_format"],
+                                "request_scratchwork": question_data["request_scratchwork"],
+                                "neutral_message": question_data["neutral_message"],
+                                "model": model,
+                                "repaired": True,
+                            },
+                            created_at=utcnow(),
                         )
                     return self.send_json(200, {"status": "active", "session_id": sid, "answered_turns": row["turns"], **question_data, "model": model})
                 return self.send_json(200, {"status": "active", "session_id": sid, "answered_turns": row["turns"], **question_data})
