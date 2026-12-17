@@ -981,37 +981,6 @@ class Handler(BaseHTTPRequestHandler):
                 with db_conn() as con:
                     rows = con.execute("SELECT * FROM schedule_items WHERE user_id=? ORDER BY CASE day WHEN 'sat' THEN 1 WHEN 'sun' THEN 2 WHEN 'mon' THEN 3 WHEN 'tue' THEN 4 WHEN 'wed' THEN 5 WHEN 'thu' THEN 6 ELSE 7 END, start_time", (self.current_user["id"],)).fetchall()
                 return self.send_json(200, [dict(row) for row in rows])
-            match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostics", path)
-            if match:
-                if not self.require_user(): return
-                subject = subject_or_404(match.group(1))
-                if not subject:
-                    return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
-                with db_conn() as con:
-                    rows = con.execute("SELECT id,grade,track,course_id,course_ids,status,turns,created_at,updated_at FROM math_diagnostics WHERE user_id=? AND subject_id=? ORDER BY created_at DESC LIMIT 20", (self.current_user["id"], subject.subject_id)).fetchall()
-                return self.send_json(200, [dict(row) for row in rows])
-            history_match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/history", path, re.I)
-            if history_match:
-                if not self.require_user(): return
-                subject = subject_or_404(history_match.group(1))
-                if not subject:
-                    return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
-                sid = history_match.group(2)
-                with db_conn() as con:
-                    row = con.execute(
-                        "SELECT id,status,turns,created_at,updated_at FROM math_diagnostics WHERE id=? AND user_id=? AND subject_id=?",
-                        (sid, self.current_user["id"], subject.subject_id),
-                    ).fetchone()
-                    if not row:
-                        return self.send_error_json(404, "آزمون پیدا نشد.")
-                    events = learning_memory.list_events(
-                        con, diagnostic_id=sid, user_id=self.current_user["id"]
-                    )
-                return self.send_json(200, {
-                    "diagnostic_id": row["id"], "status": row["status"],
-                    "answered_turns": row["turns"], "created_at": row["created_at"],
-                    "updated_at": row["updated_at"], "events": events,
-                })
             if path == "/api/admin/diagnostics":
                 if not self.require_admin(): return
                 with db_conn() as con:
@@ -1061,6 +1030,37 @@ class Handler(BaseHTTPRequestHandler):
                     "student_name": row["student_name"] or "کاربر حذف‌شده",
                     "student_email": row["student_email"] or "",
                     "events": events,
+                })
+            match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostics", path)
+            if match:
+                if not self.require_user(): return
+                subject = subject_or_404(match.group(1))
+                if not subject:
+                    return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
+                with db_conn() as con:
+                    rows = con.execute("SELECT id,grade,track,course_id,course_ids,status,turns,created_at,updated_at FROM math_diagnostics WHERE user_id=? AND subject_id=? ORDER BY created_at DESC LIMIT 20", (self.current_user["id"], subject.subject_id)).fetchall()
+                return self.send_json(200, [dict(row) for row in rows])
+            history_match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/history", path, re.I)
+            if history_match:
+                if not self.require_user(): return
+                subject = subject_or_404(history_match.group(1))
+                if not subject:
+                    return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
+                sid = history_match.group(2)
+                with db_conn() as con:
+                    row = con.execute(
+                        "SELECT id,status,turns,created_at,updated_at FROM math_diagnostics WHERE id=? AND user_id=? AND subject_id=?",
+                        (sid, self.current_user["id"], subject.subject_id),
+                    ).fetchone()
+                    if not row:
+                        return self.send_error_json(404, "آزمون پیدا نشد.")
+                    events = learning_memory.list_events(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"]
+                    )
+                return self.send_json(200, {
+                    "diagnostic_id": row["id"], "status": row["status"],
+                    "answered_turns": row["turns"], "created_at": row["created_at"],
+                    "updated_at": row["updated_at"], "events": events,
                 })
             if path == "/api/admin/users":
                 if not self.require_admin(): return
