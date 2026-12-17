@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import mimetypes
@@ -514,7 +513,7 @@ def output_token_limit(boost: bool = False) -> int:
     return min(base * 2, 64000) if boost else base
 
 
-def call_model(messages: list[dict], *, image_data_url: str | None = None, json_mode: bool = True, task: str = "diagnostic", system_context: str | None = None, system_prompt: str | None = None, _retry: bool = False):
+def call_model(messages: list[dict], *, json_mode: bool = True, task: str = "diagnostic", system_context: str | None = None, system_prompt: str | None = None, _retry: bool = False):
     load_dotenv(ENV_FILE, override=True)
     primary = active_provider()
     if not any(configured_provider(name) for name in PROVIDERS):
@@ -538,16 +537,6 @@ def call_model(messages: list[dict], *, image_data_url: str | None = None, json_
             system_content += "\n\nPRIVATE SESSION CONTEXT — INTERNAL ONLY; NEVER SHOW TO THE STUDENT\n" + system_context
     outgoing = [{"role": "system", "content": system_content}]
     outgoing += json.loads(json.dumps(messages, ensure_ascii=False))
-    if image_data_url:
-        for item in reversed(outgoing):
-            if item.get("role") == "user":
-                old = item.get("content", "")
-                item["content"] = [
-                    {"type": "text", "text": old if isinstance(old, str) else json.dumps(old, ensure_ascii=False)},
-                    {"type": "image_url", "image_url": {"url": image_data_url}},
-                ]
-                break
-
     candidates = [primary]
     alternate = "deepseek" if primary == "openrouter" else "openrouter"
     if configured_provider(alternate):
@@ -561,7 +550,6 @@ def call_model(messages: list[dict], *, image_data_url: str | None = None, json_
         model = current_model(provider)
         payload = {"model": model, "messages": outgoing, "max_tokens": output_token_limit(boost=_retry)}
         if provider == "deepseek":
-            # DeepSeek V4 Flash supports native vision and thinking mode.
             # Thinking is enabled by default by DeepSeek; these fields make the
             # intended high reasoning effort explicit and avoid a no-op temperature.
             payload["thinking"] = {"type": "enabled"}
@@ -606,9 +594,8 @@ def call_model(messages: list[dict], *, image_data_url: str | None = None, json_
             logging.warning("Model output hit the length limit (%s); retrying once in compact mode.", task)
             return call_model(
                 list(messages) + [{"role": "user", "content": COMPACT_RETRY_HINT}],
-                image_data_url=image_data_url, json_mode=json_mode,
-                task=f"{task}_compact", system_context=system_context,
-                system_prompt=system_prompt, _retry=True,
+                json_mode=json_mode, task=f"{task}_compact",
+                system_context=system_context, system_prompt=system_prompt, _retry=True,
             )
         raise RuntimeError(
             f"پاسخ مدل {PROVIDERS[used_provider]['label']} به محدودیت طول خروجی رسید و کامل نشد؛ دوباره تلاش کن."
@@ -675,13 +662,13 @@ QUESTION_REPAIR_MESSAGE = (
 )
 
 
-def call_diagnostic_model(messages: list[dict], *, task: str, image_data_url: str | None = None, system_prompt: str | None = None):
+def call_diagnostic_model(messages: list[dict], *, task: str, system_prompt: str | None = None):
     """Call the diagnostic model and repair a placeholder/incomplete question once.
 
     The diagnostic prompt itself stays untouched. The correction is a normal
     conversation turn, so the stored history works exactly as before.
     """
-    result, model = call_model(messages, image_data_url=image_data_url, json_mode=True, task=task, system_prompt=system_prompt)
+    result, model = call_model(messages, json_mode=True, task=task, system_prompt=system_prompt)
     if result.get("status") != "complete" and is_unusable_question(result.get("next_question")):
         messages.append({"role": "assistant", "content": json.dumps(result, ensure_ascii=False)})
         messages.append({"role": "user", "content": QUESTION_REPAIR_MESSAGE})
@@ -693,27 +680,12 @@ def call_diagnostic_model(messages: list[dict], *, task: str, image_data_url: st
     return result, model
 
 
-def validate_image_data_url(url: str) -> str:
-    if not url:
-        return ""
-    match = re.match(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$", url, re.I)
-    if not match:
-        raise ValueError("تصویر باید PNG، JPG یا WEBP باشد.")
-    if len(url) > 7_000_000:
-        raise ValueError("حجم تصویر زیاد است؛ یک تصویر کوچک‌تر انتخاب کن.")
-    try:
-        base64.b64decode(match.group(2), validate=True)
-    except Exception as exc:
-        raise ValueError("دادهٔ تصویر معتبر نیست.") from exc
-    return url
-
-
 def read_json_body(handler) -> dict:
     try:
         length = int(handler.headers.get("Content-Length", "0"))
     except ValueError as exc:
         raise ValueError("طول درخواست معتبر نیست.") from exc
-    if length < 0 or length > 10 * 1024 * 1024:
+    if length < 0 or length > 256 * 1024:
         raise ValueError("حجم درخواست بیش از حد مجاز است.")
     raw = handler.rfile.read(length) if length else b"{}"
     try:
@@ -1040,6 +1012,56 @@ class Handler(BaseHTTPRequestHandler):
                     "answered_turns": row["turns"], "created_at": row["created_at"],
                     "updated_at": row["updated_at"], "events": events,
                 })
+            if path == "/api/admin/diagnostics":
+                if not self.require_admin(): return
+                with db_conn() as con:
+                    rows = con.execute(
+                        """
+                        SELECT d.id,d.subject_id,d.grade,d.track,d.course_ids,d.status,
+                               d.turns,d.created_at,d.updated_at,
+                               u.display_name AS student_name,u.email AS student_email
+                        FROM math_diagnostics AS d
+                        LEFT JOIN users AS u ON u.id=d.user_id
+                        ORDER BY d.created_at DESC
+                        LIMIT 100
+                        """
+                    ).fetchall()
+                return self.send_json(200, [dict(row) for row in rows])
+            admin_history_match = re.fullmatch(r"/api/admin/diagnostics/([a-f0-9-]+)/history", path, re.I)
+            if admin_history_match:
+                if not self.require_admin(): return
+                diagnostic_id = admin_history_match.group(1)
+                with db_conn() as con:
+                    row = con.execute(
+                        """
+                        SELECT d.id,d.user_id,d.subject_id,d.grade,d.track,d.course_ids,
+                               d.status,d.turns,d.created_at,d.updated_at,
+                               u.display_name AS student_name,u.email AS student_email
+                        FROM math_diagnostics AS d
+                        LEFT JOIN users AS u ON u.id=d.user_id
+                        WHERE d.id=?
+                        """,
+                        (diagnostic_id,),
+                    ).fetchone()
+                    if not row:
+                        return self.send_error_json(404, "آزمون پیدا نشد.")
+                    events = learning_memory.list_events(
+                        con, diagnostic_id=diagnostic_id, user_id=row["user_id"]
+                    )
+                return self.send_json(200, {
+                    "diagnostic_id": row["id"],
+                    "subject_id": row["subject_id"],
+                    "grade": row["grade"],
+                    "track": row["track"],
+                    "course_ids": row["course_ids"],
+                    "status": row["status"],
+                    "answered_turns": row["turns"],
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                    "student_name": row["student_name"] or "کاربر حذف‌شده",
+                    "student_email": row["student_email"] or "",
+                    "events": events,
+                })
             if path == "/api/admin/users":
                 if not self.require_admin(): return
                 with db_conn() as con:
@@ -1091,7 +1113,6 @@ class Handler(BaseHTTPRequestHandler):
                     question_data = {
                         "next_question": str(result.get("next_question") or "").strip(),
                         "answer_format": str(result.get("answer_format") or "پاسخت را همراه با مراحل حل بنویس."),
-                        "request_scratchwork": bool(result.get("request_scratchwork")),
                         "neutral_message": str(result.get("neutral_message") or ""),
                     }
                     if not question_data["next_question"]:
@@ -1107,7 +1128,6 @@ class Handler(BaseHTTPRequestHandler):
                             payload={
                                 "question": question_data["next_question"],
                                 "answer_format": question_data["answer_format"],
-                                "request_scratchwork": question_data["request_scratchwork"],
                                 "neutral_message": question_data["neutral_message"],
                                 "model": model,
                                 "repaired": True,
@@ -1315,7 +1335,6 @@ class Handler(BaseHTTPRequestHandler):
                 question_data = {
                     "next_question": str(result.get("next_question") or "").strip(),
                     "answer_format": str(result.get("answer_format") or subject.meta.get("answer_format_hint") or "پاسخت را همراه با مراحل استدلال بنویس."),
-                    "request_scratchwork": bool(result.get("request_scratchwork")),
                     "neutral_message": str(result.get("neutral_message") or ""),
                 }
                 if not question_data["next_question"]:
@@ -1336,7 +1355,6 @@ class Handler(BaseHTTPRequestHandler):
                         payload={
                             "question": question_data["next_question"],
                             "answer_format": question_data["answer_format"],
-                            "request_scratchwork": question_data["request_scratchwork"],
                             "neutral_message": question_data["neutral_message"],
                             "model": model,
                         },
@@ -1351,9 +1369,10 @@ class Handler(BaseHTTPRequestHandler):
                 sid = match.group(2)
                 submitted_answer = str(data.get("answer") or "")[:12000]
                 answer = submitted_answer.strip()
-                image_url = validate_image_data_url(str(data.get("image_data_url") or ""))
-                if not answer and not image_url:
-                    return self.send_error_json(400, "پاسخت را بنویس یا عکس چک‌نویس را پیوست کن.")
+                if set(data) - {"answer"}:
+                    return self.send_error_json(400, "در این نسخه فقط پاسخ متنی پذیرفته می‌شود.")
+                if not answer:
+                    return self.send_error_json(400, "پاسخت را بنویس.")
                 with db_conn() as con:
                     row = con.execute("SELECT * FROM math_diagnostics WHERE id=? AND user_id=? AND subject_id=?", (sid, self.current_user["id"], subject.subject_id)).fetchone()
                 if not row or row["status"] != "active":
@@ -1368,11 +1387,9 @@ class Handler(BaseHTTPRequestHandler):
                 messages = json.loads(row["messages_json"])
                 remaining = max(0, MAX_ANSWERS - new_turn)
                 user_content = f"پاسخ دانش‌آموز (نوبت {new_turn} از حداکثر {MAX_ANSWERS}؛ {remaining} پاسخ دیگر باقی است):\n{answer}"
-                if image_url:
-                    user_content += "\n[دانش‌آموز یک تصویر چک‌نویس هم فرستاده است. محتوای تصویر ضمیمه را بررسی کن.]"
                 messages.append({"role": "user", "content": user_content})
                 result, model = call_diagnostic_model(
-                    messages, task=f"diagnostic_turn_{new_turn}", image_data_url=image_url or None,
+                    messages, task=f"diagnostic_turn_{new_turn}",
                     system_prompt=subject.system_prompt,
                 )
                 messages.append({"role": "assistant", "content": json.dumps(result, ensure_ascii=False)})
@@ -1385,8 +1402,7 @@ class Handler(BaseHTTPRequestHandler):
                         learning_memory.record_event(
                             con, diagnostic_id=sid, user_id=self.current_user["id"],
                             event_type="answer", turn_index=new_turn,
-                            payload={"answer": submitted_answer, "image_attached": bool(image_url),
-                                     "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
+                            payload={"answer": submitted_answer},
                             created_at=utcnow(),
                         )
                         learning_memory.record_event(
@@ -1408,8 +1424,7 @@ class Handler(BaseHTTPRequestHandler):
                         learning_memory.record_event(
                             con, diagnostic_id=sid, user_id=self.current_user["id"],
                             event_type="answer", turn_index=new_turn,
-                            payload={"answer": submitted_answer, "image_attached": bool(image_url),
-                                     "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
+                            payload={"answer": submitted_answer},
                             created_at=utcnow(),
                         )
                         learning_memory.record_event(
@@ -1422,7 +1437,6 @@ class Handler(BaseHTTPRequestHandler):
                 question_data = {
                     "next_question": str(result.get("next_question") or "").strip(),
                     "answer_format": str(result.get("answer_format") or subject.meta.get("answer_format_hint") or "پاسخت را همراه با مراحل استدلال بنویس."),
-                    "request_scratchwork": bool(result.get("request_scratchwork")),
                     "neutral_message": str(result.get("neutral_message") or "پاسخت ثبت شد؛ سؤال بعدی آماده است."),
                 }
                 if not question_data["next_question"]:
@@ -1435,8 +1449,7 @@ class Handler(BaseHTTPRequestHandler):
                     learning_memory.record_event(
                         con, diagnostic_id=sid, user_id=self.current_user["id"],
                         event_type="answer", turn_index=new_turn,
-                        payload={"answer": submitted_answer, "image_attached": bool(image_url),
-                                 "image_media_type": image_url.split(";", 1)[0][5:] if image_url else None},
+                        payload={"answer": submitted_answer},
                         created_at=utcnow(),
                     )
                     learning_memory.record_event(
@@ -1445,7 +1458,6 @@ class Handler(BaseHTTPRequestHandler):
                         payload={
                             "question": question_data["next_question"],
                             "answer_format": question_data["answer_format"],
-                            "request_scratchwork": question_data["request_scratchwork"],
                             "neutral_message": question_data["neutral_message"],
                             "model": model,
                         },
