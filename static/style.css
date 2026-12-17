@@ -378,6 +378,19 @@ textarea{resize:vertical;line-height:1.95}
 .user-state{font-size:10px;border-radius:20px;padding:5px 10px;background:var(--ok-bg);color:var(--ok)}
 .user-state.off{background:var(--danger-bg);color:var(--danger)}
 
+.admin-history-tools{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.admin-history-search{flex:1 1 260px;max-width:520px}
+.admin-history-search label{font-size:10.5px}
+.admin-event-list{display:grid;gap:12px}
+.admin-event{border:1px solid var(--line);border-radius:13px;padding:14px;background:var(--surface2);min-width:0}
+.admin-event-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.admin-event-head strong{font-size:12px}
+.admin-event-head small{font-size:10px;color:var(--muted)}
+.admin-event-content{font-size:12px;line-height:2;white-space:pre-wrap;overflow-wrap:anywhere}
+.admin-event details{margin-top:9px;color:var(--muted);font-size:10.5px}
+.admin-event summary{cursor:pointer}
+.admin-event pre{max-height:420px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:12px;margin-top:8px;font-size:10.5px;line-height:1.8;direction:rtl;text-align:right}
+
 /* ---------- settings ---------- */
 .settings-panel{max-width:820px}
 .provider-row{display:flex;align-items:center;gap:13px;margin-bottom:22px;padding-bottom:16px;border-bottom:1px solid var(--line)}
