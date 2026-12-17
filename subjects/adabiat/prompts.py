@@ -78,7 +78,6 @@ Example — test ongoing:
   "status": "in_progress",
   "next_question": "متن سؤال بعدی به فارسی",
   "answer_format": "راهنمای کوتاه برای پاسخ",
-  "request_scratchwork": false,
   "neutral_message": "",
   "answered_turns": 2
 }

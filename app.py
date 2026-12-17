@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import logging
 import mimetypes
@@ -21,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import unquote
 from urllib.request import Request as URLRequest, urlopen
 
+import learning_memory
 import subjects as subject_catalog
 from subjects import common as subject_common
 from subjects import improvement as improvement_engine
@@ -228,6 +228,7 @@ def init_db() -> None:
           report_json TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
         """)
+        learning_memory.ensure_schema(con)
         # Safe in-place migration: preserve old accounts and sessions.
         user_columns = {row[1] for row in con.execute("PRAGMA table_info(users)").fetchall()}
         if "grade" not in user_columns:
@@ -285,6 +286,9 @@ def init_db() -> None:
             if "user_id" not in cols:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
             con.execute(f"UPDATE {table} SET user_id=? WHERE user_id='' OR user_id IS NULL", (admin_id,))
+        # Import historical conversations once so older exams are visible in
+        # the same structured history as newly created exams.
+        learning_memory.backfill_legacy_sessions(con)
         # Ten demo student accounts. «ارائه ۱» and «ارائه ۲» are the two
         # accounts meant to be handed to a presenter/mentor; the rest are plain
         # students. Together they cover every grade and all three tracks, so
@@ -509,7 +513,7 @@ def output_token_limit(boost: bool = False) -> int:
     return min(base * 2, 64000) if boost else base
 
 
-def call_model(messages: list[dict], *, image_data_url: str | None = None, json_mode: bool = True, task: str = "diagnostic", system_context: str | None = None, system_prompt: str | None = None, _retry: bool = False):
+def call_model(messages: list[dict], *, json_mode: bool = True, task: str = "diagnostic", system_context: str | None = None, system_prompt: str | None = None, _retry: bool = False):
     load_dotenv(ENV_FILE, override=True)
     primary = active_provider()
     if not any(configured_provider(name) for name in PROVIDERS):
@@ -533,16 +537,6 @@ def call_model(messages: list[dict], *, image_data_url: str | None = None, json_
             system_content += "\n\nPRIVATE SESSION CONTEXT — INTERNAL ONLY; NEVER SHOW TO THE STUDENT\n" + system_context
     outgoing = [{"role": "system", "content": system_content}]
     outgoing += json.loads(json.dumps(messages, ensure_ascii=False))
-    if image_data_url:
-        for item in reversed(outgoing):
-            if item.get("role") == "user":
-                old = item.get("content", "")
-                item["content"] = [
-                    {"type": "text", "text": old if isinstance(old, str) else json.dumps(old, ensure_ascii=False)},
-                    {"type": "image_url", "image_url": {"url": image_data_url}},
-                ]
-                break
-
     candidates = [primary]
     alternate = "deepseek" if primary == "openrouter" else "openrouter"
     if configured_provider(alternate):
@@ -556,7 +550,6 @@ def call_model(messages: list[dict], *, image_data_url: str | None = None, json_
         model = current_model(provider)
         payload = {"model": model, "messages": outgoing, "max_tokens": output_token_limit(boost=_retry)}
         if provider == "deepseek":
-            # DeepSeek V4 Flash supports native vision and thinking mode.
             # Thinking is enabled by default by DeepSeek; these fields make the
             # intended high reasoning effort explicit and avoid a no-op temperature.
             payload["thinking"] = {"type": "enabled"}
@@ -601,9 +594,8 @@ def call_model(messages: list[dict], *, image_data_url: str | None = None, json_
             logging.warning("Model output hit the length limit (%s); retrying once in compact mode.", task)
             return call_model(
                 list(messages) + [{"role": "user", "content": COMPACT_RETRY_HINT}],
-                image_data_url=image_data_url, json_mode=json_mode,
-                task=f"{task}_compact", system_context=system_context,
-                system_prompt=system_prompt, _retry=True,
+                json_mode=json_mode, task=f"{task}_compact",
+                system_context=system_context, system_prompt=system_prompt, _retry=True,
             )
         raise RuntimeError(
             f"پاسخ مدل {PROVIDERS[used_provider]['label']} به محدودیت طول خروجی رسید و کامل نشد؛ دوباره تلاش کن."
@@ -670,13 +662,13 @@ QUESTION_REPAIR_MESSAGE = (
 )
 
 
-def call_diagnostic_model(messages: list[dict], *, task: str, image_data_url: str | None = None, system_prompt: str | None = None):
+def call_diagnostic_model(messages: list[dict], *, task: str, system_prompt: str | None = None):
     """Call the diagnostic model and repair a placeholder/incomplete question once.
 
     The diagnostic prompt itself stays untouched. The correction is a normal
     conversation turn, so the stored history works exactly as before.
     """
-    result, model = call_model(messages, image_data_url=image_data_url, json_mode=True, task=task, system_prompt=system_prompt)
+    result, model = call_model(messages, json_mode=True, task=task, system_prompt=system_prompt)
     if result.get("status") != "complete" and is_unusable_question(result.get("next_question")):
         messages.append({"role": "assistant", "content": json.dumps(result, ensure_ascii=False)})
         messages.append({"role": "user", "content": QUESTION_REPAIR_MESSAGE})
@@ -688,27 +680,12 @@ def call_diagnostic_model(messages: list[dict], *, task: str, image_data_url: st
     return result, model
 
 
-def validate_image_data_url(url: str) -> str:
-    if not url:
-        return ""
-    match = re.match(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$", url, re.I)
-    if not match:
-        raise ValueError("تصویر باید PNG، JPG یا WEBP باشد.")
-    if len(url) > 7_000_000:
-        raise ValueError("حجم تصویر زیاد است؛ یک تصویر کوچک‌تر انتخاب کن.")
-    try:
-        base64.b64decode(match.group(2), validate=True)
-    except Exception as exc:
-        raise ValueError("دادهٔ تصویر معتبر نیست.") from exc
-    return url
-
-
 def read_json_body(handler) -> dict:
     try:
         length = int(handler.headers.get("Content-Length", "0"))
     except ValueError as exc:
         raise ValueError("طول درخواست معتبر نیست.") from exc
-    if length < 0 or length > 10 * 1024 * 1024:
+    if length < 0 or length > 256 * 1024:
         raise ValueError("حجم درخواست بیش از حد مجاز است.")
     raw = handler.rfile.read(length) if length else b"{}"
     try:
@@ -1004,6 +981,56 @@ class Handler(BaseHTTPRequestHandler):
                 with db_conn() as con:
                     rows = con.execute("SELECT * FROM schedule_items WHERE user_id=? ORDER BY CASE day WHEN 'sat' THEN 1 WHEN 'sun' THEN 2 WHEN 'mon' THEN 3 WHEN 'tue' THEN 4 WHEN 'wed' THEN 5 WHEN 'thu' THEN 6 ELSE 7 END, start_time", (self.current_user["id"],)).fetchall()
                 return self.send_json(200, [dict(row) for row in rows])
+            if path == "/api/admin/diagnostics":
+                if not self.require_admin(): return
+                with db_conn() as con:
+                    rows = con.execute(
+                        """
+                        SELECT d.id,d.subject_id,d.grade,d.track,d.course_ids,d.status,
+                               d.turns,d.created_at,d.updated_at,
+                               u.display_name AS student_name,u.email AS student_email
+                        FROM math_diagnostics AS d
+                        LEFT JOIN users AS u ON u.id=d.user_id
+                        ORDER BY d.created_at DESC
+                        LIMIT 100
+                        """
+                    ).fetchall()
+                return self.send_json(200, [dict(row) for row in rows])
+            admin_history_match = re.fullmatch(r"/api/admin/diagnostics/([a-f0-9-]+)/history", path, re.I)
+            if admin_history_match:
+                if not self.require_admin(): return
+                diagnostic_id = admin_history_match.group(1)
+                with db_conn() as con:
+                    row = con.execute(
+                        """
+                        SELECT d.id,d.user_id,d.subject_id,d.grade,d.track,d.course_ids,
+                               d.status,d.turns,d.created_at,d.updated_at,
+                               u.display_name AS student_name,u.email AS student_email
+                        FROM math_diagnostics AS d
+                        LEFT JOIN users AS u ON u.id=d.user_id
+                        WHERE d.id=?
+                        """,
+                        (diagnostic_id,),
+                    ).fetchone()
+                    if not row:
+                        return self.send_error_json(404, "آزمون پیدا نشد.")
+                    events = learning_memory.list_events(
+                        con, diagnostic_id=diagnostic_id, user_id=row["user_id"]
+                    )
+                return self.send_json(200, {
+                    "diagnostic_id": row["id"],
+                    "subject_id": row["subject_id"],
+                    "grade": row["grade"],
+                    "track": row["track"],
+                    "course_ids": row["course_ids"],
+                    "status": row["status"],
+                    "answered_turns": row["turns"],
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                    "student_name": row["student_name"] or "کاربر حذف‌شده",
+                    "student_email": row["student_email"] or "",
+                    "events": events,
+                })
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostics", path)
             if match:
                 if not self.require_user(): return
@@ -1013,6 +1040,28 @@ class Handler(BaseHTTPRequestHandler):
                 with db_conn() as con:
                     rows = con.execute("SELECT id,grade,track,course_id,course_ids,status,turns,created_at,updated_at FROM math_diagnostics WHERE user_id=? AND subject_id=? ORDER BY created_at DESC LIMIT 20", (self.current_user["id"], subject.subject_id)).fetchall()
                 return self.send_json(200, [dict(row) for row in rows])
+            history_match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/history", path, re.I)
+            if history_match:
+                if not self.require_user(): return
+                subject = subject_or_404(history_match.group(1))
+                if not subject:
+                    return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
+                sid = history_match.group(2)
+                with db_conn() as con:
+                    row = con.execute(
+                        "SELECT id,status,turns,created_at,updated_at FROM math_diagnostics WHERE id=? AND user_id=? AND subject_id=?",
+                        (sid, self.current_user["id"], subject.subject_id),
+                    ).fetchone()
+                    if not row:
+                        return self.send_error_json(404, "آزمون پیدا نشد.")
+                    events = learning_memory.list_events(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"]
+                    )
+                return self.send_json(200, {
+                    "diagnostic_id": row["id"], "status": row["status"],
+                    "answered_turns": row["turns"], "created_at": row["created_at"],
+                    "updated_at": row["updated_at"], "events": events,
+                })
             if path == "/api/admin/users":
                 if not self.require_admin(): return
                 with db_conn() as con:
@@ -1054,11 +1103,16 @@ class Handler(BaseHTTPRequestHandler):
                                 "UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=?",
                                 (json.dumps(messages, ensure_ascii=False), json.dumps({"model": model, "answered": int(row["turns"])}, ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]),
                             )
+                            learning_memory.record_event(
+                                con, diagnostic_id=sid, user_id=self.current_user["id"],
+                                event_type="report", turn_index=int(row["turns"]),
+                                payload={"report": report, "model": model, "legacy_repair": True},
+                                created_at=utcnow(),
+                            )
                         return self.send_json(200, {"status": "complete", "report": report, "answered_turns": row["turns"]})
                     question_data = {
                         "next_question": str(result.get("next_question") or "").strip(),
                         "answer_format": str(result.get("answer_format") or "پاسخت را همراه با مراحل حل بنویس."),
-                        "request_scratchwork": bool(result.get("request_scratchwork")),
                         "neutral_message": str(result.get("neutral_message") or ""),
                     }
                     if not question_data["next_question"]:
@@ -1067,6 +1121,18 @@ class Handler(BaseHTTPRequestHandler):
                         con.execute(
                             "UPDATE math_diagnostics SET messages_json=?,state_json=?,question_json=?,updated_at=? WHERE id=? AND user_id=?",
                             (json.dumps(messages, ensure_ascii=False), json.dumps({"model": model, "answered": int(row["turns"])}, ensure_ascii=False), json.dumps(question_data, ensure_ascii=False), utcnow(), sid, self.current_user["id"]),
+                        )
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="question", turn_index=int(row["turns"]) + 1,
+                            payload={
+                                "question": question_data["next_question"],
+                                "answer_format": question_data["answer_format"],
+                                "neutral_message": question_data["neutral_message"],
+                                "model": model,
+                                "repaired": True,
+                            },
+                            created_at=utcnow(),
                         )
                     return self.send_json(200, {"status": "active", "session_id": sid, "answered_turns": row["turns"], **question_data, "model": model})
                 return self.send_json(200, {"status": "active", "session_id": sid, "answered_turns": row["turns"], **question_data})
@@ -1269,7 +1335,6 @@ class Handler(BaseHTTPRequestHandler):
                 question_data = {
                     "next_question": str(result.get("next_question") or "").strip(),
                     "answer_format": str(result.get("answer_format") or subject.meta.get("answer_format_hint") or "پاسخت را همراه با مراحل استدلال بنویس."),
-                    "request_scratchwork": bool(result.get("request_scratchwork")),
                     "neutral_message": str(result.get("neutral_message") or ""),
                 }
                 if not question_data["next_question"]:
@@ -1284,6 +1349,17 @@ class Handler(BaseHTTPRequestHandler):
                         "INSERT INTO math_diagnostics(id,grade,track,course_id,course_ids,subject_id,excluded_topics,status,turns,messages_json,state_json,question_json,report_json,created_at,updated_at,user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (sid, grade, track, course_ids[0], ",".join(course_ids), subject.subject_id, excluded, "active", 0, json.dumps(messages, ensure_ascii=False), json.dumps(state, ensure_ascii=False), json.dumps(question_data, ensure_ascii=False), json.dumps({}, ensure_ascii=False), now, now, self.current_user["id"]),
                     )
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="question", turn_index=1,
+                        payload={
+                            "question": question_data["next_question"],
+                            "answer_format": question_data["answer_format"],
+                            "neutral_message": question_data["neutral_message"],
+                            "model": model,
+                        },
+                        created_at=now,
+                    )
                 return self.send_json(200, {**assistant_msg, "session_id": sid, "model": model, "subject": subject.meta, "course": courses[0], "courses": courses})
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/answer", path, re.I)
             if match:
@@ -1291,10 +1367,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not subject:
                     return self.send_error_json(404, "این درس در برنامهٔ ELIO ثبت نشده است.")
                 sid = match.group(2)
-                answer = str(data.get("answer") or "").strip()[:12000]
-                image_url = validate_image_data_url(str(data.get("image_data_url") or ""))
-                if not answer and not image_url:
-                    return self.send_error_json(400, "پاسخت را بنویس یا عکس چک‌نویس را پیوست کن.")
+                submitted_answer = str(data.get("answer") or "")[:12000]
+                answer = submitted_answer.strip()
+                if set(data) - {"answer"}:
+                    return self.send_error_json(400, "در این نسخه فقط پاسخ متنی پذیرفته می‌شود.")
+                if not answer:
+                    return self.send_error_json(400, "پاسخت را بنویس.")
                 with db_conn() as con:
                     row = con.execute("SELECT * FROM math_diagnostics WHERE id=? AND user_id=? AND subject_id=?", (sid, self.current_user["id"], subject.subject_id)).fetchone()
                 if not row or row["status"] != "active":
@@ -1309,11 +1387,9 @@ class Handler(BaseHTTPRequestHandler):
                 messages = json.loads(row["messages_json"])
                 remaining = max(0, MAX_ANSWERS - new_turn)
                 user_content = f"پاسخ دانش‌آموز (نوبت {new_turn} از حداکثر {MAX_ANSWERS}؛ {remaining} پاسخ دیگر باقی است):\n{answer}"
-                if image_url:
-                    user_content += "\n[دانش‌آموز یک تصویر چک‌نویس هم فرستاده است. محتوای تصویر ضمیمه را بررسی کن.]"
                 messages.append({"role": "user", "content": user_content})
                 result, model = call_diagnostic_model(
-                    messages, task=f"diagnostic_turn_{new_turn}", image_data_url=image_url or None,
+                    messages, task=f"diagnostic_turn_{new_turn}",
                     system_prompt=subject.system_prompt,
                 )
                 messages.append({"role": "assistant", "content": json.dumps(result, ensure_ascii=False)})
@@ -1323,6 +1399,18 @@ class Handler(BaseHTTPRequestHandler):
                         cur = con.execute("UPDATE math_diagnostics SET status='complete',turns=?,messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=? AND turns=?", (new_turn, json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, new_turn, subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"], expected_turns))
                         if cur.rowcount != 1:
                             return self.send_error_json(409, "این آزمون همین حالا توسط یک درخواست دیگر به‌روز شده است؛ صفحه را تازه کن و دوباره تلاش کن.")
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="answer", turn_index=new_turn,
+                            payload={"answer": submitted_answer},
+                            created_at=utcnow(),
+                        )
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="report", turn_index=new_turn,
+                            payload={"report": report, "model": model, "forced_stop": False},
+                            created_at=utcnow(),
+                        )
                     return self.send_json(200, {"status": "complete", "answered_turns": new_turn, "report": report, "model": model})
                 if new_turn >= MAX_ANSWERS:
                     messages.append({"role": "user", "content": "دانش‌آموز اکنون ۷ پاسخ داده است. طبق شرط توقف، آزمون را همین حالا تمام کن و گزارش نهایی را در قالب JSON تعریف‌شده و به‌صورت فشرده برگردان؛ سؤال دیگری نپرس."})
@@ -1333,11 +1421,22 @@ class Handler(BaseHTTPRequestHandler):
                         cur = con.execute("UPDATE math_diagnostics SET status='complete',turns=?,messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=? AND turns=?", (new_turn, json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, forced_model, new_turn, subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"], expected_turns))
                         if cur.rowcount != 1:
                             return self.send_error_json(409, "این آزمون همین حالا توسط یک درخواست دیگر به‌روز شده است؛ صفحه را تازه کن و دوباره تلاش کن.")
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="answer", turn_index=new_turn,
+                            payload={"answer": submitted_answer},
+                            created_at=utcnow(),
+                        )
+                        learning_memory.record_event(
+                            con, diagnostic_id=sid, user_id=self.current_user["id"],
+                            event_type="report", turn_index=new_turn,
+                            payload={"report": report, "model": forced_model, "forced_stop": True},
+                            created_at=utcnow(),
+                        )
                     return self.send_json(200, {"status": "complete", "answered_turns": new_turn, "report": report, "model": forced_model})
                 question_data = {
                     "next_question": str(result.get("next_question") or "").strip(),
                     "answer_format": str(result.get("answer_format") or subject.meta.get("answer_format_hint") or "پاسخت را همراه با مراحل استدلال بنویس."),
-                    "request_scratchwork": bool(result.get("request_scratchwork")),
                     "neutral_message": str(result.get("neutral_message") or "پاسخت ثبت شد؛ سؤال بعدی آماده است."),
                 }
                 if not question_data["next_question"]:
@@ -1347,6 +1446,23 @@ class Handler(BaseHTTPRequestHandler):
                     cur = con.execute("UPDATE math_diagnostics SET turns=?,messages_json=?,state_json=?,question_json=?,updated_at=? WHERE id=? AND user_id=? AND turns=?", (new_turn, json.dumps(messages, ensure_ascii=False), json.dumps(state, ensure_ascii=False), json.dumps(question_data, ensure_ascii=False), utcnow(), sid, self.current_user["id"], expected_turns))
                     if cur.rowcount != 1:
                         return self.send_error_json(409, "این آزمون همین حالا توسط یک درخواست دیگر به‌روز شده است؛ صفحه را تازه کن و دوباره تلاش کن.")
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="answer", turn_index=new_turn,
+                        payload={"answer": submitted_answer},
+                        created_at=utcnow(),
+                    )
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="question", turn_index=new_turn + 1,
+                        payload={
+                            "question": question_data["next_question"],
+                            "answer_format": question_data["answer_format"],
+                            "neutral_message": question_data["neutral_message"],
+                            "model": model,
+                        },
+                        created_at=utcnow(),
+                    )
                 return self.send_json(200, {"status": "in_progress", "answered_turns": new_turn, **question_data, "model": model})
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/stop", path, re.I)
             if match:
@@ -1365,7 +1481,18 @@ class Handler(BaseHTTPRequestHandler):
                 messages.append({"role": "assistant", "content": json.dumps(result, ensure_ascii=False)})
                 report = normalize_report(result, int(row["turns"]), forced_stop=True, courses=courses, subject=subject)
                 with db_conn() as con:
-                    con.execute("UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=?", (json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, int(row["turns"]), subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]))
+                    cur = con.execute(
+                        "UPDATE math_diagnostics SET status='complete',messages_json=?,state_json=?,report_json=?,updated_at=? WHERE id=? AND user_id=? AND subject_id=? AND status='active' AND turns=?",
+                        (json.dumps(messages, ensure_ascii=False), json.dumps(session_state(row, model, int(row["turns"]), subject), ensure_ascii=False), json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"], subject.subject_id, int(row["turns"])),
+                    )
+                    if cur.rowcount != 1:
+                        return self.send_error_json(409, "این آزمون هم‌زمان توسط درخواست دیگری پایان یافته است؛ صفحه را تازه کن.")
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="report", turn_index=int(row["turns"]),
+                        payload={"report": report, "model": model, "forced_stop": True},
+                        created_at=utcnow(),
+                    )
                 return self.send_json(200, {"status": "complete", "answered_turns": row["turns"], "report": report, "model": model})
             match = re.fullmatch(r"/api/([a-z][a-z_]*)/diagnostic/([a-f0-9-]+)/improvement", path, re.I)
             if match:
@@ -1394,6 +1521,12 @@ class Handler(BaseHTTPRequestHandler):
                     con.execute(
                         "UPDATE math_diagnostics SET report_json=?,updated_at=? WHERE id=? AND user_id=?",
                         (json.dumps(report, ensure_ascii=False), utcnow(), sid, self.current_user["id"]),
+                    )
+                    learning_memory.record_event(
+                        con, diagnostic_id=sid, user_id=self.current_user["id"],
+                        event_type="improvement", turn_index=int(row["turns"]),
+                        payload={"improvement": improvement},
+                        created_at=utcnow(),
                     )
                 return self.send_json(200, {"status": "complete", "improvement": improvement, "report": report})
             return self.send_error_json(404, "مسیر درخواستی پیدا نشد.")
