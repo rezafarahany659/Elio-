@@ -201,7 +201,7 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
             side_effect=[(question_result, "test-model"), (final_result, "test-model")],
         ):
             _, started = self.request_json(
-                "/api/math/diagnostic/start", student_token, {"course_id": "S01"}
+                "/api/math/diagnostic/start", student_token, {"course_id": "S02"}
             )
             diagnostic_id = started["session_id"]
             _, completed = self.request_json(
@@ -243,7 +243,7 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
         }
         with patch("app.call_diagnostic_model", return_value=(question_result, "test-model")):
             _, started = self.request_json(
-                "/api/math/diagnostic/start", student_token, {"course_id": "S01"}
+                "/api/math/diagnostic/start", student_token, {"course_id": "S02"}
             )
         diagnostic_id = started["session_id"]
         with patch("app.call_diagnostic_model") as model_call:
