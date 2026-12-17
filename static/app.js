@@ -44,6 +44,7 @@ const PAGE_TITLES={home:'خانه',tasks:'وظایف',schedule:'برنامهٔ �
 // Every subject assistant shares ONE diagnostic page; only the subject changes.
 const SUBJECT_PAGES={math:'diagnostic',adabiat:'diagnostic'};
 let currentUser=null;
+let adminDiagnosticsCache=[];
 function isSubjectPage(name){return Object.prototype.hasOwnProperty.call(SUBJECT_PAGES,name);}
 function goPage(name){
   const switched=isSubjectPage(name)&&name!==activeSubject;
@@ -519,6 +520,7 @@ async function showLoggedIn(user){
   if(user.role==='admin'){await loadSettings();await loadAdminUsers();}
   renderSubjectHeader();
   await loadSubjectCourses();
+  if(user.role==='admin')await loadAdminDiagnostics();
   renderHome();
   await resumeDiagnostic();
 }
@@ -536,6 +538,92 @@ async function loadAdminUsers(){
     $('adminUsersList').innerHTML=users.map(u=>`<div class="admin-user" data-user-id="${esc(u.id)}"><div class="admin-user-main"><strong>${esc(u.display_name)}</strong><small>${esc(u.email)} · ${u.role==='admin'?'مدیر':'دانش‌آموز'} · ایجاد ${esc(String(u.created_at||'').slice(0,10))}</small></div>${u.role!=='admin'?`<div class="admin-user-path"><div><label>پایه</label><select data-path-grade>${gradeOptions(u.grade||'10')}</select></div><div><label>رشته</label><select data-path-track>${trackOptions(u.track||'humanities')}</select></div><button class="btn primary" data-user-action="save-path" type="button">ذخیرهٔ مسیر</button></div>`:''}<div class="admin-user-actions"><span class="user-state ${u.active?'':'off'}">${u.active?'فعال':'غیرفعال'}</span>${u.role!=='admin'?`<button class="btn light" data-user-action="toggle" type="button">${u.active?'غیرفعال‌کردن':'فعال‌کردن'}</button><button class="btn light" data-user-action="password" type="button">تغییر گذرواژه</button>`:''}</div></div>`).join('')||'<div class="empty">کاربری ثبت نشده است.</div>';
   }catch(e){$('adminUsersList').textContent=e.message;}
 }
+
+const ADMIN_EVENT_LABELS={question:'سؤال',answer:'پاسخ دانش‌آموز',report:'گزارش نهایی',improvement:'برنامهٔ بهبود'};
+function adminSubjectLabel(id){
+  const found=subjectsCache.find(s=>s.subject_id===id);
+  return found?.label||id||'درس نامشخص';
+}
+function adminDateLabel(value){
+  return String(value||'').replace('T',' ').replace(/[+]00:00$/,' UTC').slice(0,23);
+}
+function renderAdminDiagnostics(){
+  const query=($('adminDiagnosticsSearch').value||'').trim().toLowerCase();
+  const rows=adminDiagnosticsCache.filter(d=>{
+    const haystack=[d.student_name,d.student_email,adminSubjectLabel(d.subject_id),d.status].join(' ').toLowerCase();
+    return !query||haystack.includes(query);
+  });
+  $('adminDiagnosticsCount').textContent=`نمایش ${rows.length.toLocaleString('fa-IR')} آزمون از ${adminDiagnosticsCache.length.toLocaleString('fa-IR')} آزمون اخیر`;
+  $('adminDiagnosticsList').innerHTML=rows.map(d=>{
+    const grade=({'10':'دهم','11':'یازدهم','12':'دوازدهم'})[String(d.grade)]||'—';
+    const track=({humanities:'علوم انسانی',experimental:'علوم تجربی',math_physics:'ریاضی‌فیزیک'})[d.track]||'—';
+    const state=d.status==='complete'?'پایان‌یافته':'در حال اجرا';
+    return `<div class="admin-user">
+      <div class="admin-user-main">
+        <strong>${esc(d.student_name||'کاربر حذف‌شده')} · ${esc(adminSubjectLabel(d.subject_id))}</strong>
+        <small>${esc(d.student_email||'')} · ${esc(grade)} · ${esc(track)} · ${esc(state)} · ${Number(d.turns||0).toLocaleString('fa-IR')} پاسخ · ${esc(adminDateLabel(d.created_at))}</small>
+      </div>
+      <div class="admin-user-actions">
+        <button class="btn primary" type="button" data-open-diagnostic="${esc(d.id)}">مشاهدهٔ سؤال‌ها و پاسخ‌ها</button>
+      </div>
+    </div>`;
+  }).join('')||'<div class="empty">آزمونی مطابق جست‌وجو پیدا نشد.</div>';
+}
+async function loadAdminDiagnostics(){
+  try{
+    const rows=await api('/api/admin/diagnostics');
+    adminDiagnosticsCache=Array.isArray(rows)?rows:[];
+    renderAdminDiagnostics();
+  }catch(e){
+    $('adminDiagnosticsList').textContent=e.message;
+    $('adminDiagnosticsCount').textContent='دریافت سوابق ناموفق بود';
+  }
+}
+function renderAdminEvent(event){
+  const payload=event.payload||{};
+  const label=ADMIN_EVENT_LABELS[event.event_type]||'رویداد آزمون';
+  const turn=event.turn_index?` · نوبت ${Number(event.turn_index).toLocaleString('fa-IR')}`:'';
+  let primary='';
+  if(event.event_type==='question')primary=payload.question||'';
+  else if(event.event_type==='answer')primary=payload.answer||'';
+  else if(event.event_type==='report')primary=payload.report?.summary||'گزارش نهایی ثبت‌شده.';
+  else if(event.event_type==='improvement')primary=payload.improvement?.summary||'برنامهٔ تقویت ثبت‌شده.';
+  const fullPayload=esc(JSON.stringify(payload,null,2));
+  return `<article class="admin-event">
+    <div class="admin-event-head"><strong>${esc(label+turn)}</strong><small>${esc(adminDateLabel(event.created_at))}</small></div>
+    ${primary? `<div class="admin-event-content">${richText(primary)}</div>`:''}
+    <details><summary>نمایش داده‌های کامل این رویداد</summary><pre>${fullPayload}</pre></details>
+  </article>`;
+}
+async function openAdminDiagnostic(diagnosticId){
+  const panel=$('adminDiagnosticHistoryPanel');
+  panel.classList.remove('hidden');
+  $('adminDiagnosticHistoryTitle').textContent='در حال دریافت سابقه…';
+  $('adminDiagnosticHistoryMeta').textContent='';
+  $('adminDiagnosticHistoryBody').innerHTML='<div class="empty">در حال دریافت رویدادهای آزمون…</div>';
+  try{
+    const data=await api(`/api/admin/diagnostics/${encodeURIComponent(diagnosticId)}/history`);
+    $('adminDiagnosticHistoryTitle').textContent=`سابقهٔ ${data.student_name} · ${adminSubjectLabel(data.subject_id)}`;
+    const grade=({'10':'دهم','11':'یازدهم','12':'دوازدهم'})[String(data.grade)]||'—';
+    const track=({humanities:'علوم انسانی',experimental:'علوم تجربی',math_physics:'ریاضی‌فیزیک'})[data.track]||'—';
+    const state=data.status==='complete'?'پایان‌یافته':'در حال اجرا';
+    $('adminDiagnosticHistoryMeta').textContent=`${data.student_email} · ${grade} · ${track} · ${state} · ${Number(data.answered_turns||0).toLocaleString('fa-IR')} پاسخ · شروع: ${adminDateLabel(data.created_at)}`;
+    const events=Array.isArray(data.events)?data.events:[];
+    $('adminDiagnosticHistoryBody').innerHTML=events.map(renderAdminEvent).join('')||'<div class="empty">برای این آزمون رویدادی ثبت نشده است.</div>';
+  }catch(e){
+    $('adminDiagnosticHistoryTitle').textContent='دریافت سابقه ناموفق بود';
+    $('adminDiagnosticHistoryBody').textContent=e.message;
+  }
+  panel.scrollIntoView({behavior:'smooth',block:'start'});
+}
+$('adminDiagnosticsSearch').addEventListener('input',renderAdminDiagnostics);
+$('refreshDiagnostics').addEventListener('click',loadAdminDiagnostics);
+$('adminDiagnosticsList').addEventListener('click',e=>{
+  const button=e.target.closest('[data-open-diagnostic]');
+  if(button)openAdminDiagnostic(button.dataset.openDiagnostic);
+});
+$('closeAdminDiagnosticHistory').addEventListener('click',()=>$('adminDiagnosticHistoryPanel').classList.add('hidden'));
+
 $('adminCreateForm').addEventListener('submit',async e=>{
   e.preventDefault();
   try{
