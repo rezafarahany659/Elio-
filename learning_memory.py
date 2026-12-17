@@ -17,7 +17,6 @@ ANSWER_PREFIX = re.compile(
     r"^پاسخ دانش‌آموز \(نوبت (\d+)[^)]*\):\n(.*)$",
     flags=re.DOTALL,
 )
-IMAGE_MARKER = "\n[دانش‌آموز یک تصویر چک‌نویس هم فرستاده است. محتوای تصویر ضمیمه را بررسی کن.]"
 
 
 def ensure_schema(con: sqlite3.Connection) -> None:
@@ -156,22 +155,14 @@ def backfill_legacy_sessions(con: sqlite3.Connection) -> int:
                 match = ANSWER_PREFIX.match(body)
                 if match:
                     turn = int(match.group(1))
-                    raw_answer = match.group(2)
-                    image_attached = IMAGE_MARKER in raw_answer
-                    answer = raw_answer.replace(IMAGE_MARKER, "")
-                    if answer.endswith("\n") and image_attached:
-                        answer = answer[:-1]
+                    answer = match.group(2)
                     record_event(
                         con,
                         diagnostic_id=diagnostic_id,
                         user_id=user_id,
                         event_type="answer",
                         turn_index=turn,
-                        payload={
-                            "answer": answer,
-                            "image_attached": image_attached,
-                            "legacy_import": True,
-                        },
+                        payload={"answer": answer, "legacy_import": True},
                         created_at=event_time,
                     )
                     imported += 1
@@ -211,7 +202,6 @@ def backfill_legacy_sessions(con: sqlite3.Connection) -> int:
                             payload={
                                 "question": question,
                                 "answer_format": output.get("answer_format", ""),
-                                "request_scratchwork": bool(output.get("request_scratchwork")),
                                 "neutral_message": output.get("neutral_message", ""),
                                 "model": model,
                                 "legacy_import": True,
