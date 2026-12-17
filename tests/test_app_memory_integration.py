@@ -98,7 +98,6 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
             "status": "in_progress",
             "next_question": "سؤال آزمایشی حافظه",
             "answer_format": "پاسخ تشریحی",
-            "request_scratchwork": False,
             "neutral_message": "شروع آزمون",
         }
         final_result = {
@@ -182,6 +181,80 @@ class DiagnosticMemoryHTTPTests(unittest.TestCase):
                 f"/api/math/diagnostic/{diagnostic_id}/history", other_token
             )
         self.assertEqual(error.exception.code, 404)
+
+
+    def test_admin_can_inspect_student_exam_history(self):
+        student_id, student_token = self.create_account("student")
+        _, admin_token = self.create_account("admin")
+        question_result = {
+            "status": "in_progress",
+            "next_question": "سؤال خصوصی دانش‌آموز",
+            "answer_format": "پاسخ تشریحی",
+            "neutral_message": "شروع آزمون",
+        }
+        final_result = {
+            "status": "complete",
+            "report": {"summary": "گزارش دانش‌آموز", "findings": []},
+        }
+        with patch(
+            "app.call_diagnostic_model",
+            side_effect=[(question_result, "test-model"), (final_result, "test-model")],
+        ):
+            _, started = self.request_json(
+                "/api/math/diagnostic/start", student_token, {"course_id": "S01"}
+            )
+            diagnostic_id = started["session_id"]
+            _, completed = self.request_json(
+                f"/api/math/diagnostic/{diagnostic_id}/answer",
+                student_token,
+                {"answer": "پاسخ دقیق برای مدیر"},
+            )
+        self.assertEqual(completed["status"], "complete")
+
+        _, records = self.request_json("/api/admin/diagnostics", admin_token)
+        record = next(item for item in records if item["id"] == diagnostic_id)
+        self.assertEqual(record["student_name"], "Memory integration test")
+        self.assertEqual(record["student_email"], f"memory-test-{student_id}@example.test")
+
+        _, history = self.request_json(
+            f"/api/admin/diagnostics/{diagnostic_id}/history", admin_token
+        )
+        self.assertEqual(history["student_name"], "Memory integration test")
+        answer_event = next(event for event in history["events"] if event["event_type"] == "answer")
+        report_event = next(event for event in history["events"] if event["event_type"] == "report")
+        self.assertEqual(answer_event["payload"]["answer"], "پاسخ دقیق برای مدیر")
+        self.assertEqual(report_event["payload"]["report"]["summary"], "گزارش دانش‌آموز")
+
+        for path in (
+            "/api/admin/diagnostics",
+            f"/api/admin/diagnostics/{diagnostic_id}/history",
+        ):
+            with self.assertRaises(HTTPError) as error:
+                self.request_json(path, student_token)
+            self.assertEqual(error.exception.code, 403)
+
+    def test_answer_endpoint_rejects_unexpected_fields_before_model_call(self):
+        _, student_token = self.create_account("student")
+        question_result = {
+            "status": "in_progress",
+            "next_question": "سؤال آزمون",
+            "answer_format": "پاسخ متنی",
+            "neutral_message": "",
+        }
+        with patch("app.call_diagnostic_model", return_value=(question_result, "test-model")):
+            _, started = self.request_json(
+                "/api/math/diagnostic/start", student_token, {"course_id": "S01"}
+            )
+        diagnostic_id = started["session_id"]
+        with patch("app.call_diagnostic_model") as model_call:
+            with self.assertRaises(HTTPError) as error:
+                self.request_json(
+                    f"/api/math/diagnostic/{diagnostic_id}/answer",
+                    student_token,
+                    {"answer": "پاسخ متنی", "extra_payload": "ignored"},
+                )
+            self.assertEqual(error.exception.code, 400)
+            model_call.assert_not_called()
 
     def test_repeated_event_is_idempotent(self):
         from learning_memory import list_events, record_event
